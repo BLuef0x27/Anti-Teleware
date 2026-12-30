@@ -45,6 +45,10 @@ def _print_finding(f, color):
             print(f"        binary hosts: {', '.join(bi['third_party_hosts'][:6])}")
         if bi.get("script_api"):
             print(f"        exfil APIs: {', '.join(bi['script_api'][:6])}")
+        if bi.get("crypto_api"):
+            print(f"        crypto APIs: {', '.join(bi['crypto_api'][:6])}")
+        if bi.get("crypto_libs"):
+            print(f"        crypto libs: {', '.join(bi['crypto_libs'][:6])}")
         if bi.get("suspect_tokens"):
             print(f"        suspect: {', '.join(bi['suspect_tokens'][:6])}")
     if f["exe"]:

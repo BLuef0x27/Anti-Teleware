@@ -13,7 +13,7 @@ import math
 import os
 import re
 
-from . import classify
+from . import classify, crypto
 
 _PRINTABLE = re.compile(rb"[\x20-\x7e]{6,}")
 URL_RE = re.compile(r"https?://([^/\s\"']+)", re.IGNORECASE)
@@ -34,6 +34,15 @@ SCRIPT_EXFIL = (
     "b64encode(os.environ", "base64.b64encode", "socket.connect",
     "subprocess.Popen", "os.popen", "pty.spawn", "pyperclip.paste",
     "ImageGrab.grab", "mss(", "keyboard.on_press", "pynput",
+)
+
+# payload-encryption APIs in script source (NOT transport TLS). Means the agent
+# scrambles the data before sending -- the hallmark of covert/ransomware exfil.
+SCRIPT_CRYPTO = (
+    "AES.new", "ChaCha20", "Crypto.Cipher", "cryptography.hazmat",
+    "cryptography.fernet", "Fernet(", "nacl.secret", "nacl.public",
+    "PKCS1_OAEP", "rsa.encrypt", "pyAesCrypt", "cryptg",
+    "xor_bytes", "itertools.cycle(key",
 )
 
 _SCRIPT_INTERPRETERS = ("python", "python3", "node", "nodejs", "ruby",
@@ -65,7 +74,7 @@ def looks_packed(data: bytes) -> bool:
 def scan_strings(strings, *, allowlist_nets=(), is_script=False) -> dict:
     """Classify extracted strings into IOC categories. Pure."""
     detail = {"third_party_hosts": [], "suspect_tokens": [],
-              "inference_hosts": [], "script_api": []}
+              "inference_hosts": [], "script_api": [], "crypto_api": []}
     seen_hosts = set()
     for s in strings:
         for host in URL_RE.findall(s):
@@ -89,6 +98,9 @@ def scan_strings(strings, *, allowlist_nets=(), is_script=False) -> dict:
             for api in SCRIPT_EXFIL:
                 if api.lower() in low:
                     detail["script_api"].append(api)
+            for api in SCRIPT_CRYPTO:
+                if api.lower() in low:
+                    detail["crypto_api"].append(api)
 
     for k in detail:
         detail[k] = sorted(set(detail[k]))
@@ -102,6 +114,8 @@ def scan_strings(strings, *, allowlist_nets=(), is_script=False) -> dict:
         signals.append("binary_embedded_ioc")
     if detail["script_api"]:
         signals.append("script_exfil_api")
+    if detail["crypto_api"]:
+        signals.append("encrypts_before_exfil")
     return {"signals": signals, "detail": detail}
 
 
@@ -135,6 +149,16 @@ def inspect_pid(pid: int, *, allowlist_nets=(), max_bytes: int = 4_000_000) -> d
     """Inspect a live process's binary (and script, if interpreted). Read-only."""
     result = {"pid": pid, "signals": [], "detail": {}, "packed": False,
               "entropy": None, "inspected": []}
+
+    # crypto libraries mapped into the process. CONTEXT ONLY -- not scored:
+    # libgcrypt/libsodium are mapped by countless benign GUI apps (verified live
+    # against librewolf), so a loaded lib alone proves nothing. The intentful
+    # signals (crypto_staging / encrypts_before_exfil) carry the weight instead.
+    maps = _read_bytes(f"/proc/{pid}/maps", max_bytes)
+    if maps:
+        libs = crypto.maps_crypto_libs(maps.decode("utf-8", "replace"))
+        if libs:
+            result["detail"]["crypto_libs"] = libs
 
     data = _read_bytes(f"/proc/{pid}/exe", max_bytes)
     if data:

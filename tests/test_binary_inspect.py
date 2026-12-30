@@ -47,6 +47,12 @@ class TestScanStrings(unittest.TestCase):
         self.assertIn("script_exfil_api", out["signals"])
         self.assertIn("requests.post", out["detail"]["script_api"])
 
+    def test_script_crypto_api(self):
+        out = bi.scan_strings(
+            ["ct = AES.new(key, AES.MODE_GCM).encrypt(data)"], is_script=True)
+        self.assertIn("encrypts_before_exfil", out["signals"])
+        self.assertIn("AES.new", out["detail"]["crypto_api"])
+
     def test_clean(self):
         out = bi.scan_strings(["just some normal log line", "GET /health"])
         self.assertEqual(out["signals"], [])

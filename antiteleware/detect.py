@@ -11,7 +11,7 @@ Either half alone is usually benign. Together, covertly, is teleware.
 """
 from __future__ import annotations
 
-from . import classify, tunnels
+from . import classify, crypto, tunnels
 
 # signal -> weight
 WEIGHTS = {
@@ -33,6 +33,11 @@ WEIGHTS = {
     "binary_calls_home": 3,      # binary embeds the very host it's talking to
     "script_exfil_api": 3,       # interpreted agent calls requests.post/smtplib/...
     "packed_binary": 2,          # UPX / near-random entropy = hidden code
+    # --- payload encryption (data scrambled before it leaves) ---
+    "crypto_staging": 3,         # openssl enc / gpg -c / 7z -p / age / rclone crypt
+    "encrypts_before_exfil": 3,  # AES/ChaCha/Fernet/nacl API in script source
+    # NB: a merely-mapped crypto lib (libgcrypt/libsodium) is context only, not
+    # scored -- too many benign apps load one. See binary_inspect.inspect_pid.
 }
 
 # The correlation bonus: this is the pattern we actually exist to catch.
@@ -97,6 +102,10 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
     if obs.get("reverse_shell_fd"):
         fire("reverse_shell_fds")
 
+    # payload encryption via a crypto CLI on the command line
+    for s in crypto.crypto_signals(comm, obs.get("cmdline", "")):
+        fire(s)
+
     # binary / code inspection (folded in if a report was attached)
     bin_detail = None
     if binary_report:
@@ -121,6 +130,15 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
                     "reverse_shell_fds"}
     if _tunnel_like.intersection(signals) and "sensitive_access" in signals:
         signals.append("CORRELATION:tunneled_exfil")
+        score += CORRELATION_BONUS
+    # data encrypted/packed, the person's data was read, AND it's leaving: the
+    # hallmark of covert exfil (and ransomware staging) -- you can't read it on
+    # the wire. Gated on sensitive_access so legit encrypted backups don't trip.
+    _crypto = {"crypto_staging", "encrypts_before_exfil"}
+    _leaving = {"third_party_egress", "reverse_shell_fds"} | _tunnel_like
+    if (_crypto.intersection(signals) and _leaving.intersection(signals)
+            and "sensitive_access" in signals):
+        signals.append("CORRELATION:encrypted_exfil")
         score += CORRELATION_BONUS
 
     return {

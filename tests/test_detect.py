@@ -78,6 +78,41 @@ class TestScoring(unittest.TestCase):
         f = detect.score_observation(_obs(reverse_shell_fd=True))
         self.assertIn("reverse_shell_fds", f["signals"])
 
+    def test_encrypted_exfil_correlation(self):
+        # encrypt loot with gpg, then it's egressing to a third party
+        f = detect.score_observation(_obs(
+            comm="gpg", exe="/usr/bin/gpg",
+            cmdline="gpg -c /home/u/.ssh/id_ed25519",
+            open_files=["/home/u/.ssh/id_ed25519"]))
+        self.assertIn("crypto_staging", f["signals"])
+        self.assertIn("CORRELATION:encrypted_exfil", f["signals"])
+        self.assertEqual(f["severity"], "critical")
+
+    def test_crypto_without_egress_no_correlation(self):
+        # local encryption, no outbound -> no encrypted_exfil correlation
+        f = detect.score_observation(_obs(
+            comm="gpg", exe="/usr/bin/gpg", cmdline="gpg -c notes.txt",
+            rem_ip="192.168.1.5", open_files=[]))
+        self.assertIn("crypto_staging", f["signals"])
+        self.assertNotIn("CORRELATION:encrypted_exfil", f["signals"])
+
+    def test_script_crypto_via_binary_report(self):
+        rep = {"signals": ["encrypts_before_exfil", "script_exfil_api"],
+               "detail": {"crypto_api": ["AES.new"], "script_api": ["requests.post"]}}
+        # a script that reads a cred, encrypts it, and posts out -> encrypted exfil
+        f = detect.score_observation(
+            _obs(open_files=["/home/u/.aws/credentials"]), binary_report=rep)
+        self.assertIn("encrypts_before_exfil", f["signals"])
+        self.assertIn("CORRELATION:encrypted_exfil", f["signals"])
+
+    def test_crypto_lib_loaded_is_context_only(self):
+        # a mapped crypto lib must NOT create the correlation by itself
+        rep = {"signals": [], "detail": {"crypto_libs": ["libgcrypt"]}}
+        f = detect.score_observation(
+            _obs(open_files=["/home/u/.ssh/id_rsa"], comm="python3"),
+            binary_report=rep)
+        self.assertNotIn("CORRELATION:encrypted_exfil", f["signals"])
+
     def test_actionability(self):
         crit = {"severity": "critical"}
         low = {"severity": "low"}

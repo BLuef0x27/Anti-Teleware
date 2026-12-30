@@ -38,8 +38,11 @@ to a **third party** — is the teleware signature. That co-occurrence earns the
 | `binary_calls_home` | 3 | the binary embeds the exact host/IP it is connected to |
 | `script_exfil_api` | 3 | interpreted agent calls `requests.post` / `smtplib` / `b64encode(os.environ` / `pynput` … |
 | `packed_binary` | 2 | UPX magic or near-random entropy = hidden code |
+| `crypto_staging` | 3 | a crypto CLI encrypting data: `openssl enc`, `gpg -c`, `age`, `7z -p`, `zip -e`, `rclone crypt` |
+| `encrypts_before_exfil` | 3 | payload-crypto API in script source: `AES.new`, `ChaCha20`, `Fernet(`, `nacl.secret`, `PKCS1_OAEP` … |
 | **CORRELATION:exfil_of_sensitive_data** | **+4** | sensitive_access **and** third_party_egress together |
 | **CORRELATION:tunneled_exfil** | **+4** | a covert channel (tunnel/reverse-shell) **and** sensitive_access |
+| **CORRELATION:encrypted_exfil** | **+4** | payload crypto **and** sensitive_access **and** it's leaving the host |
 
 Severity bands: `critical ≥9`, `high ≥6`, `medium ≥4`, `low ≥2`.
 
@@ -64,6 +67,19 @@ packing/high entropy. Host strings alone are **not** scored — big legit binari
 embed thousands — they only matter via `binary_calls_home`. By default inspection
 runs only on already-suspicious processes (score ≥3); `--inspect-binaries` forces
 it on everything.
+
+**Payload encryption** (`crypto.py` + `binary_inspect.py`). Covert exfil and
+ransomware staging usually *encrypt or pack the data first*, so DLP and a human
+reading the wire see only ciphertext. We detect **payload-level** crypto — a
+crypto CLI used in its encrypting mode (`openssl enc`, `gpg -c`, `age`, `7z -p`,
+`zip -e`, `rclone crypt`) or a payload-crypto API in script source — **not**
+transport TLS, which every browser and `curl` uses and is not itself suspicious.
+A crypto library merely being *mapped* into a process (`libgcrypt`, `libsodium`)
+is **context only, never scored**: far too many benign GUI apps load one
+(confirmed live against LibreWolf). The `encrypted_exfil` correlation fires only
+when real payload crypto meets sensitive_access **and** the data is leaving —
+which keeps legitimate encrypted backups (no sensitive-cred read, no covert
+channel) from tripping it.
 
 ## Tuning against false positives (what we learned live)
 

@@ -35,6 +35,11 @@ It also looks **inside** the agent:
   agents, the script source: flags baked-in exfil endpoints it's calling home to,
   exfil/collection APIs (`requests.post`, `smtplib`, `pynput`, `mss`…), attacker
   tokens, and packing/obfuscation.
+- **Encryption-before-exfil** — spots the data being scrambled before it leaves:
+  crypto CLIs in encrypting mode (`openssl enc`, `gpg -c`, `age`, `7z -p`,
+  `zip -e`, `rclone crypt`) and payload-crypto APIs in script source
+  (`AES.new`, `Fernet`, `nacl`…). Transport TLS is *not* flagged; a merely-loaded
+  crypto lib is context, not a verdict.
 
 ## Install
 
@@ -98,7 +103,8 @@ antiteleware/
   classify.py       pure: destination buckets, sensitive-path + known-reader logic
   detect.py         pure: signal scoring + the exfil/tunnel correlations
   tunnels.py        pure: tunnel tools, ssh forwards, reverse-shell shape
-  binary_inspect.py binary/script string + entropy inspection (read-only /proc)
+  crypto.py         pure: payload-encryption CLIs + crypto-lib detection
+  binary_inspect.py binary/script string + entropy + crypto inspection (read-only /proc)
   proc_linux.py     read-only /proc collection (testable parsers)
   monitor.py        one-shot + continuous engine, beacon tracker
   __main__.py       CLI
