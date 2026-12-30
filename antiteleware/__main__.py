@@ -37,6 +37,16 @@ def _print_finding(f, color):
     if f["sensitive_access"]:
         cats = ", ".join(sorted({h['category'] for h in f['sensitive_access']}))
         print(f"        reading: {cats}")
+    if f.get("reverse_shell_fd"):
+        print("        !! reverse-shell: std streams are the outbound socket")
+    bi = f.get("binary_inspection")
+    if bi:
+        if bi.get("third_party_hosts"):
+            print(f"        binary hosts: {', '.join(bi['third_party_hosts'][:6])}")
+        if bi.get("script_api"):
+            print(f"        exfil APIs: {', '.join(bi['script_api'][:6])}")
+        if bi.get("suspect_tokens"):
+            print(f"        suspect: {', '.join(bi['suspect_tokens'][:6])}")
     if f["exe"]:
         print(f"        exe: {f['exe']}")
 
@@ -51,6 +61,9 @@ def main(argv=None):
                         help="reverse-DNS peers (slower, emits lookups)")
     common.add_argument("--min-severity", default="low",
                         choices=["low", "medium", "high", "critical"])
+    common.add_argument("--inspect-binaries", action="store_true",
+                        help="read every process's binary/script, not just "
+                             "already-suspicious ones (slower)")
 
     s = sub.add_parser("scan", parents=[common], help="one-shot sweep")
     s.add_argument("--json", action="store_true", help="emit findings as JSONL")
@@ -71,6 +84,7 @@ def main(argv=None):
     nets, readers = _load_allowlist(args.allowlist)
     mon = Monitor(allowlist_nets=nets, known_readers=readers,
                   resolve_dns=args.resolve_dns, min_severity=args.min_severity,
+                  inspect_binaries=args.inspect_binaries,
                   out_path=getattr(args, "out", None))
 
     if args.cmd == "scan":

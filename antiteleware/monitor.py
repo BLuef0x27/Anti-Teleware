@@ -12,7 +12,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 
-from . import detect, proc_linux
+from . import binary_inspect, detect, proc_linux
 
 
 def _now_iso() -> str:
@@ -58,12 +58,14 @@ def _reverse_dns(ip: str, timeout: float = 0.5) -> str | None:
 
 class Monitor:
     def __init__(self, allowlist_nets=(), known_readers=None, resolve_dns=False,
-                 out_path: str | None = None, min_severity="low"):
+                 out_path: str | None = None, min_severity="low",
+                 inspect_binaries=False):
         self.allowlist_nets = tuple(allowlist_nets)
         self.known_readers = known_readers
         self.resolve_dns = resolve_dns
         self.out_path = out_path
         self.min_severity = min_severity
+        self.inspect_binaries = inspect_binaries
         self.beacons = BeaconTracker()
 
     def run_once(self) -> list[dict]:
@@ -73,9 +75,19 @@ class Monitor:
             if self.resolve_dns and obs.get("rem_ip"):
                 obs["rem_host"] = _reverse_dns(obs["rem_ip"])
             beaconing = self.beacons.observe(obs, ts)
-            f = detect.score_observation(
+            # cheap first pass; inspect the binary only if it already looks
+            # interesting (or inspection was forced) -- reading MBs per proc
+            # on every quiet connection would be wasteful.
+            first = detect.score_observation(
                 obs, allowlist_nets=self.allowlist_nets,
                 beaconing=beaconing, known_readers=self.known_readers)
+            report = None
+            if obs.get("pid") and (self.inspect_binaries or first["score"] >= 3):
+                report = binary_inspect.inspect_pid(
+                    obs["pid"], allowlist_nets=self.allowlist_nets)
+            f = detect.score_observation(
+                obs, allowlist_nets=self.allowlist_nets, beaconing=beaconing,
+                known_readers=self.known_readers, binary_report=report)
             if detect.is_actionable(f, self.min_severity):
                 f["observed_at"] = _now_iso()
                 findings.append(f)

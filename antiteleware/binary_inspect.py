@@ -1,0 +1,174 @@
+"""Binary / code inspection (pure scanners + read-only /proc I/O).
+
+Looks *inside* a process's executable -- and, for interpreted agents, inside the
+script it is running -- for the fingerprints of a telemetry collector: embedded
+third-party endpoints, exfil API calls, credential paths, and packing/obfuscation.
+
+Reads via /proc/<pid>/exe so it works even when the on-disk binary was deleted.
+Never executes anything it reads.
+"""
+from __future__ import annotations
+
+import math
+import os
+import re
+
+from . import classify
+
+_PRINTABLE = re.compile(rb"[\x20-\x7e]{6,}")
+URL_RE = re.compile(r"https?://([^/\s\"']+)", re.IGNORECASE)
+IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+
+# tokens that have no business in a benign binary. Deliberately high-signal:
+# ptrace/beacon/"exfil" etc. were removed because legit apps (browsers, crash
+# handlers, the W3C Beacon API) carry them and generated false positives live.
+SUSPECT_TOKENS = (
+    "LD_PRELOAD", "/etc/ld.so.preload", "/etc/shadow", "/.ssh/id_",
+    "/.aws/credentials", "/dev/tcp/", "/bin/sh -i", "meterpreter",
+)
+
+# interpreted-agent exfil/collection API calls (scanned in script source)
+SCRIPT_EXFIL = (
+    "requests.post", "requests.put", "urllib.request", "httpx.post",
+    "http.client", "smtplib", "paramiko", "ftplib", "boto3",
+    "b64encode(os.environ", "base64.b64encode", "socket.connect",
+    "subprocess.Popen", "os.popen", "pty.spawn", "pyperclip.paste",
+    "ImageGrab.grab", "mss(", "keyboard.on_press", "pynput",
+)
+
+_SCRIPT_INTERPRETERS = ("python", "python3", "node", "nodejs", "ruby",
+                        "perl", "bash", "sh", "php", "lua")
+
+
+def extract_strings(data: bytes, min_len: int = 6) -> list[str]:
+    return [m.decode("ascii", "replace")
+            for m in _PRINTABLE.findall(data) if len(m) >= min_len]
+
+
+def shannon_entropy(data: bytes) -> float:
+    if not data:
+        return 0.0
+    counts = [0] * 256
+    for b in data:
+        counts[b] += 1
+    n = len(data)
+    return -sum((c / n) * math.log2(c / n) for c in counts if c)
+
+
+def looks_packed(data: bytes) -> bool:
+    if b"UPX!" in data[:4096] or b"UPX0" in data[:4096]:
+        return True
+    sample = data[:262144]
+    return shannon_entropy(sample) > 7.2  # near-random => packed/encrypted
+
+
+def scan_strings(strings, *, allowlist_nets=(), is_script=False) -> dict:
+    """Classify extracted strings into IOC categories. Pure."""
+    detail = {"third_party_hosts": [], "suspect_tokens": [],
+              "inference_hosts": [], "script_api": []}
+    seen_hosts = set()
+    for s in strings:
+        for host in URL_RE.findall(s):
+            host = host.split(":")[0].lower()
+            if host in seen_hosts:
+                continue
+            seen_hosts.add(host)
+            if classify.is_inference_host(host):
+                detail["inference_hosts"].append(host)
+            elif "." in host and not host.endswith(
+                    (".local", "localhost", ".internal", ".svc")):
+                detail["third_party_hosts"].append(host)
+        for ip in IPV4_RE.findall(s):
+            if classify.classify_destination(ip, allowlist_nets) == "third_party":
+                detail["third_party_hosts"].append(ip)
+        low = s.lower()
+        for tok in SUSPECT_TOKENS:
+            if tok.lower() in low:
+                detail["suspect_tokens"].append(tok)
+        if is_script:
+            for api in SCRIPT_EXFIL:
+                if api.lower() in low:
+                    detail["script_api"].append(api)
+
+    for k in detail:
+        detail[k] = sorted(set(detail[k]))
+
+    signals = []
+    # host strings alone do NOT fire a scored signal -- big legit binaries embed
+    # plenty. They are kept in detail so detect.py can raise the strong
+    # "binary_calls_home" signal iff the process is connecting to one of them.
+    # Attacker tokens and script-level exfil APIs are high-signal on their own.
+    if detail["suspect_tokens"]:
+        signals.append("binary_embedded_ioc")
+    if detail["script_api"]:
+        signals.append("script_exfil_api")
+    return {"signals": signals, "detail": detail}
+
+
+# --- read-only I/O --------------------------------------------------------------
+
+def _read_bytes(path: str, max_bytes: int) -> bytes | None:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(max_bytes)
+    except (OSError, PermissionError):
+        return None
+
+
+def _script_path(cmdline: str, cwd: str | None) -> str | None:
+    toks = cmdline.split()
+    for t in toks[1:]:
+        if t.startswith("-"):
+            continue
+        if os.path.isabs(t) and os.path.exists(t):
+            return t
+        if cwd:
+            cand = os.path.join(cwd, t)
+            if os.path.exists(cand):
+                return cand
+        if "." in os.path.basename(t):   # first file-looking arg
+            return t
+    return None
+
+
+def inspect_pid(pid: int, *, allowlist_nets=(), max_bytes: int = 4_000_000) -> dict:
+    """Inspect a live process's binary (and script, if interpreted). Read-only."""
+    result = {"pid": pid, "signals": [], "detail": {}, "packed": False,
+              "entropy": None, "inspected": []}
+
+    data = _read_bytes(f"/proc/{pid}/exe", max_bytes)
+    if data:
+        result["inspected"].append("exe")
+        result["entropy"] = round(shannon_entropy(data[:262144]), 3)
+        if looks_packed(data):
+            result["packed"] = True
+            result["signals"].append("packed_binary")
+        scan = scan_strings(extract_strings(data), allowlist_nets=allowlist_nets)
+        _merge(result, scan)
+
+    comm = (open(f"/proc/{pid}/comm").read().strip()
+            if os.path.exists(f"/proc/{pid}/comm") else "")
+    if any(comm.startswith(i) for i in _SCRIPT_INTERPRETERS):
+        cmdline = (open(f"/proc/{pid}/cmdline", "rb").read()
+                   .replace(b"\x00", b" ").decode("utf-8", "replace").strip())
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = None
+        sp = _script_path(cmdline, cwd)
+        if sp:
+            src = _read_bytes(sp, max_bytes)
+            if src:
+                result["inspected"].append(f"script:{sp}")
+                scan = scan_strings(extract_strings(src, min_len=4),
+                                    allowlist_nets=allowlist_nets, is_script=True)
+                _merge(result, scan)
+    result["signals"] = sorted(set(result["signals"]))
+    return result
+
+
+def _merge(result: dict, scan: dict):
+    result["signals"].extend(scan["signals"])
+    for k, v in scan["detail"].items():
+        result["detail"].setdefault(k, [])
+        result["detail"][k] = sorted(set(result["detail"][k]) | set(v))

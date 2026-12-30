@@ -114,7 +114,8 @@ def proc_info(pid: int) -> dict:
         exe = None
     comm = (_read(f"{base}/comm") or "").strip()
     info = {"pid": pid, "comm": comm, "exe": exe, "cmdline": cmdline,
-            "ppid": None, "tty_nr": -1, "uid": None, "open_files": []}
+            "ppid": None, "tty_nr": -1, "uid": None, "open_files": [],
+            "std_socket_inodes": []}
     stat = _read(f"{base}/stat")
     if stat:
         try:
@@ -124,7 +125,8 @@ def proc_info(pid: int) -> dict:
     status = _read(f"{base}/status")
     if status:
         info["uid"] = parse_status_uid(status)
-    # open regular files (sockets/pipes skipped)
+    # open regular files (for sensitive-access) + std-stream sockets (for
+    # reverse-shell detection): fd 0/1/2 pointing at a socket is the tell.
     fd_dir = f"{base}/fd"
     try:
         for fd in os.listdir(fd_dir):
@@ -134,6 +136,8 @@ def proc_info(pid: int) -> dict:
                 continue
             if tgt.startswith("/") and not tgt.startswith("/proc/"):
                 info["open_files"].append(tgt)
+            elif tgt.startswith("socket:[") and fd in ("0", "1", "2"):
+                info["std_socket_inodes"].append(tgt[8:-1])
     except (OSError, PermissionError):
         pass
     return info
@@ -146,6 +150,7 @@ def snapshot() -> list[dict]:
     inodes for processes you don't own; without it you still get your own.
     """
     conns = read_tcp_tables()
+    outbound_inodes = {c["inode"] for c in conns}
     i2p = inode_to_pid()
     cache: dict[int, dict] = {}
     obs = []
@@ -159,5 +164,8 @@ def snapshot() -> list[dict]:
         info["rem_ip"] = c["rem_ip"]
         info["rem_port"] = c["rem_port"]
         info["state"] = c["state"]
+        # reverse shell: this process's std streams are an outbound socket
+        info["reverse_shell_fd"] = bool(
+            set(info.get("std_socket_inodes", [])) & outbound_inodes)
         obs.append(info)
     return obs

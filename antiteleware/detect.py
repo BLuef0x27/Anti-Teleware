@@ -11,7 +11,7 @@ Either half alone is usually benign. Together, covertly, is teleware.
 """
 from __future__ import annotations
 
-from . import classify
+from . import classify, tunnels
 
 # signal -> weight
 WEIGHTS = {
@@ -23,6 +23,16 @@ WEIGHTS = {
     "beaconing": 3,              # regular-interval callbacks = telemetry cadence
     "ai_inference_dest": 1,      # egress to a model endpoint (context, not proof)
     "many_sensitive_categories": 1,
+    # --- tunnels / covert channels ---
+    "tunnel_tool": 3,            # ngrok/chisel/socat/cloudflared/...
+    "ssh_port_forward": 3,       # ssh -L/-R/-D/-w
+    "dns_tunnel_tool": 3,        # iodine/dnscat2/...
+    "reverse_shell_fds": 4,      # std streams ARE the outbound socket
+    # --- binary / code inspection ---
+    "binary_embedded_ioc": 3,    # attacker token baked into the binary
+    "binary_calls_home": 3,      # binary embeds the very host it's talking to
+    "script_exfil_api": 3,       # interpreted agent calls requests.post/smtplib/...
+    "packed_binary": 2,          # UPX / near-random entropy = hidden code
 }
 
 # The correlation bonus: this is the pattern we actually exist to catch.
@@ -39,8 +49,12 @@ def _severity(score: int) -> str:
 
 
 def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
-                      known_readers=None) -> dict:
-    """Score a single observation. Returns a finding dict (severity 'none' too)."""
+                      known_readers=None, binary_report=None) -> dict:
+    """Score a single observation. Returns a finding dict (severity 'none' too).
+
+    binary_report: optional dict from binary_inspect.inspect_pid(); its signals
+    (binary_embedded_ioc / script_exfil_api / packed_binary) are folded in.
+    """
     comm = obs.get("comm") or ""
     exe = obs.get("exe")
     dest_ip = obs.get("rem_ip", "")
@@ -77,9 +91,36 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
     if classify.is_inference_host(dest_host):
         fire("ai_inference_dest")
 
+    # tunnels / covert channels
+    for s in tunnels.tunnel_signals(comm, obs.get("cmdline", "")):
+        fire(s)
+    if obs.get("reverse_shell_fd"):
+        fire("reverse_shell_fds")
+
+    # binary / code inspection (folded in if a report was attached)
+    bin_detail = None
+    if binary_report:
+        bin_detail = binary_report.get("detail")
+        for s in binary_report.get("signals", []):
+            if s in WEIGHTS and s not in signals:
+                fire(s)
+        # the strong, low-FP host signal: the binary embeds the exact endpoint
+        # it is currently connected to (a baked-in collector / C2)
+        embedded = set((bin_detail or {}).get("third_party_hosts", [])) | \
+            set((bin_detail or {}).get("inference_hosts", []))
+        if (dest_ip in embedded or (dest_host and dest_host in embedded)) \
+                and "binary_calls_home" not in signals:
+            fire("binary_calls_home")
+
     # the signature: covert collection + silent third-party exfil
     if "third_party_egress" in signals and "sensitive_access" in signals:
         signals.append("CORRELATION:exfil_of_sensitive_data")
+        score += CORRELATION_BONUS
+    # a covert channel carrying sensitive data is the same crime, tunneled
+    _tunnel_like = {"tunnel_tool", "dns_tunnel_tool", "ssh_port_forward",
+                    "reverse_shell_fds"}
+    if _tunnel_like.intersection(signals) and "sensitive_access" in signals:
+        signals.append("CORRELATION:tunneled_exfil")
         score += CORRELATION_BONUS
 
     return {
@@ -100,6 +141,8 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
         "sensitive_access_allowlisted": [h for h in hits if h not in unexpected],
         "signals": signals,
         "beaconing": beaconing,
+        "reverse_shell_fd": bool(obs.get("reverse_shell_fd")),
+        "binary_inspection": bin_detail,
         "score": score,
         "severity": _severity(score),
     }

@@ -25,6 +25,17 @@ keyrings, `.env`) and then phone a server you never chose. Either half alone is
 noise. The **co-occurrence**, from a headless or hidden process, beaconing on a
 schedule — that is the signal this tool raises.
 
+It also looks **inside** the agent:
+
+- **Tunnels & covert channels** — ngrok/chisel/socat/cloudflared/frp/gost, `ssh`
+  port-forwards (`-L/-R/-D/-w`), DNS tunnels (iodine/dnscat2), and the classic
+  reverse shell where a process's std streams *are* the outbound socket.
+- **Binary & code inspection** — reads the process's executable via
+  `/proc/<pid>/exe` (works even if the file was deleted) and, for interpreted
+  agents, the script source: flags baked-in exfil endpoints it's calling home to,
+  exfil/collection APIs (`requests.post`, `smtplib`, `pynput`, `mss`…), attacker
+  tokens, and packing/obfuscation.
+
 ## Install
 
 ```bash
@@ -44,6 +55,9 @@ python -m antiteleware scan --min-severity high --json
 
 # watch continuously; append findings to a trail; detect beaconing over time
 python -m antiteleware monitor --interval 30 --out findings.jsonl
+
+# force binary/script inspection on every process, not just suspicious ones
+python -m antiteleware scan --inspect-binaries
 
 # tune out your own infra + expected credential readers
 cp config/allowlist.example.json config/allowlist.json   # edit it
@@ -81,11 +95,13 @@ unlawful.
 
 ```
 antiteleware/
-  classify.py    pure: destination buckets, sensitive-path + known-reader logic
-  detect.py      pure: signal scoring + the exfil correlation
-  proc_linux.py  read-only /proc collection (testable parsers)
-  monitor.py     one-shot + continuous engine, beacon tracker
-  __main__.py    CLI
+  classify.py       pure: destination buckets, sensitive-path + known-reader logic
+  detect.py         pure: signal scoring + the exfil/tunnel correlations
+  tunnels.py        pure: tunnel tools, ssh forwards, reverse-shell shape
+  binary_inspect.py binary/script string + entropy inspection (read-only /proc)
+  proc_linux.py     read-only /proc collection (testable parsers)
+  monitor.py        one-shot + continuous engine, beacon tracker
+  __main__.py       CLI
 tests/           unittest (no network, no live /proc needed)
 config/          allowlist example
 docs/            detection model + limits
