@@ -1,0 +1,12 @@
+{
+  "_comment": "Copy to allowlist.json and tune. allowlist_nets are CIDRs whose egress is NOT third-party (your own infra, corporate telemetry you consented to). known_readers extends the built-in map of processes allowed to read a given sensitive category without tripping the access signal.",
+  "allowlist_nets": [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16"
+  ],
+  "known_readers": {
+    "cloud_creds": ["aws", "gcloud", "terraform", "kubectl", "python3"],
+    "dotenv": ["node", "python3", "docker-compose"]
+  }
+}

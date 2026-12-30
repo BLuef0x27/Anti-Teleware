@@ -1,0 +1,98 @@
+"""CLI:  python -m antiteleware {scan,monitor,version}
+
+  scan                 one-shot sweep, human-readable report
+  monitor --interval   continuous watch, appends findings to a JSONL trail
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from . import __version__
+from .monitor import Monitor
+
+_SEV_COLOR = {"critical": "\033[1;31m", "high": "\033[31m",
+              "medium": "\033[33m", "low": "\033[36m", "none": ""}
+_RESET = "\033[0m"
+
+
+def _load_allowlist(path):
+    if not path:
+        return (), None
+    with open(path) as fh:
+        cfg = json.load(fh)
+    return tuple(cfg.get("allowlist_nets", [])), cfg.get("known_readers")
+
+
+def _print_finding(f, color):
+    tag = f["severity"].upper()
+    if color and sys.stdout.isatty():
+        tag = f"{_SEV_COLOR.get(f['severity'],'')}{tag}{_RESET}"
+    d = f["destination"]
+    print(f"  [{tag}] score={f['score']} pid={f['pid']} {f['comm']!r} "
+          f"-> {d['ip']}:{d['port']} ({d['party']})"
+          + (f" [{d['host']}]" if d.get("host") else ""))
+    print(f"        signals: {', '.join(f['signals']) or '-'}")
+    if f["sensitive_access"]:
+        cats = ", ".join(sorted({h['category'] for h in f['sensitive_access']}))
+        print(f"        reading: {cats}")
+    if f["exe"]:
+        print(f"        exe: {f['exe']}")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="antiteleware", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-a", "--allowlist", help="JSON allowlist config")
+    common.add_argument("--resolve-dns", action="store_true",
+                        help="reverse-DNS peers (slower, emits lookups)")
+    common.add_argument("--min-severity", default="low",
+                        choices=["low", "medium", "high", "critical"])
+
+    s = sub.add_parser("scan", parents=[common], help="one-shot sweep")
+    s.add_argument("--json", action="store_true", help="emit findings as JSONL")
+    s.add_argument("--no-color", action="store_true")
+
+    m = sub.add_parser("monitor", parents=[common], help="continuous watch")
+    m.add_argument("-i", "--interval", type=float, default=30.0)
+    m.add_argument("-o", "--out", default="findings.jsonl",
+                   help="append-only JSONL trail")
+
+    sub.add_parser("version", help="print version")
+    args = p.parse_args(argv)
+
+    if args.cmd == "version":
+        print(f"anti-teleware {__version__}")
+        return 0
+
+    nets, readers = _load_allowlist(args.allowlist)
+    mon = Monitor(allowlist_nets=nets, known_readers=readers,
+                  resolve_dns=args.resolve_dns, min_severity=args.min_severity,
+                  out_path=getattr(args, "out", None))
+
+    if args.cmd == "scan":
+        findings = mon.run_once()
+        if args.json:
+            for f in findings:
+                print(json.dumps(f))
+        else:
+            print(f"anti-teleware scan: {len(findings)} finding(s) "
+                  f">= {args.min_severity}")
+            for f in findings:
+                _print_finding(f, color=not args.no_color)
+            if not findings:
+                print("  clean -- no covert-exfil pattern observed")
+        return 2 if findings else 0
+
+    if args.cmd == "monitor":
+        mon.run_loop(args.interval,
+                     on_findings=lambda fs: [
+                         _print_finding(f, color=True) for f in fs])
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

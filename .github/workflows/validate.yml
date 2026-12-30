@@ -1,0 +1,29 @@
+name: validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Byte-compile (syntax gate)
+        run: python -m compileall -q antiteleware tests
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Config is valid JSON
+        run: python -I -c "import json,glob; [json.load(open(f)) for f in glob.glob('config/*.json')]"
+      - name: CLI smoke (scan runs read-only, non-zero only means findings)
+        run: python -m antiteleware scan --no-color || true
+      - name: CLI version
+        run: python -m antiteleware version
