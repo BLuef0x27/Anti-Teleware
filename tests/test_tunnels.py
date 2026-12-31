@@ -30,6 +30,22 @@ class TestTunnelSignals(unittest.TestCase):
     def test_unrelated(self):
         self.assertEqual(tunnels.tunnel_signals("nginx", "nginx -g daemon"), [])
 
+    def test_windows_exe_names(self):
+        self.assertIn("tunnel_tool",
+                      tunnels.tunnel_signals("ngrok.exe", "ngrok.exe tcp 3389"))
+        self.assertIn("tunnel_tool", tunnels.tunnel_signals(
+            "chisel.exe", r"C:\tools\chisel.exe client x"))
+
+    def test_plink_reverse(self):
+        self.assertIn("ssh_port_forward", tunnels.tunnel_signals(
+            "plink.exe", r"plink.exe -R 9000:127.0.0.1:3389 u@h"))
+
+    def test_netsh_portproxy(self):
+        self.assertIn("tunnel_tool", tunnels.tunnel_signals(
+            "netsh.exe",
+            "netsh interface portproxy add v4tov4 listenport=8080 connectaddress=10.0.0.9"))
+        self.assertEqual(tunnels.tunnel_signals("netsh.exe", "netsh wlan show"), [])
+
 
 class TestReverseShell(unittest.TestCase):
     def test_match(self):

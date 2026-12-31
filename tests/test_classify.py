@@ -43,6 +43,25 @@ class TestSensitive(unittest.TestCase):
         # a random python agent reading them -> unexpected
         self.assertEqual(len(classify.unexpected_sensitive(hits, "python3")), 1)
 
+    def test_windows_sensitive_paths(self):
+        paths = [
+            r"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+            r"C:\Users\u\AppData\Roaming\Microsoft\Protect\S-1-5-21\masterkey",
+            r"C:\Windows\System32\config\SAM",
+            r"C:\Windows\NTDS\ntds.dit",
+        ]
+        cats = {h["category"] for h in classify.sensitive_hits(paths)}
+        self.assertEqual(cats, {"browser_creds", "dpapi", "system_secrets",
+                                "ad_database"})
+
+    def test_exe_suffix_stripped_for_known_reader(self):
+        hits = classify.sensitive_hits(
+            [r"C:\Users\u\AppData\Local\Microsoft\Edge\User Data\Default\Login Data"])
+        # msedge.exe reading its own store -> not unexpected
+        self.assertEqual(classify.unexpected_sensitive(hits, "msedge.exe"), [])
+        # a random exe reading it -> unexpected
+        self.assertEqual(len(classify.unexpected_sensitive(hits, "stealer.exe")), 1)
+
 
 class TestCovertPath(unittest.TestCase):
     def test_paths(self):
@@ -51,6 +70,14 @@ class TestCovertPath(unittest.TestCase):
         self.assertTrue(classify.looks_covert_path("/home/u/.hidden/agent"))
         self.assertFalse(classify.looks_covert_path("/usr/bin/python3"))
         self.assertFalse(classify.looks_covert_path(None))
+
+    def test_windows_paths(self):
+        self.assertTrue(classify.looks_covert_path(
+            r"C:\Users\u\AppData\Local\Temp\svch0st.exe"))
+        self.assertTrue(classify.looks_covert_path(r"C:\Windows\Temp\x.exe"))
+        self.assertTrue(classify.looks_covert_path(r"C:\Users\Public\a.exe"))
+        self.assertFalse(classify.looks_covert_path(
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe"))
 
 
 if __name__ == "__main__":

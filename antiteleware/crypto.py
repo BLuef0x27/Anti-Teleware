@@ -9,34 +9,45 @@ from __future__ import annotations
 
 import os
 import shlex
+import sys
 
-# CLI tools whose job is to encrypt/pack data at rest
+_WIN = sys.platform.startswith("win")
+
+# CLI tools whose job is to encrypt/pack/encode data at rest (bare names;
+# a trailing .exe is stripped before matching)
 _CRYPTO_TOOLS = {"gpg", "gpg2", "age", "rage", "ccrypt", "mcrypt", "scrypt",
-                 "openssl", "7z", "7za", "7zr", "rclone", "zip"}
+                 "openssl", "7z", "7za", "7zr", "rclone", "zip",
+                 "certutil", "cipher"}
 
 
 def _argv(cmdline: str) -> list[str]:
     try:
-        return shlex.split(cmdline)
+        return shlex.split(cmdline or "", posix=not _WIN)
     except ValueError:
-        return cmdline.split()
+        return (cmdline or "").split()
+
+
+def _tool_name(tok: str) -> str:
+    base = os.path.basename((tok or "").replace("\\", "/")).lower().strip('"')
+    return base[:-4] if base.endswith(".exe") else base
 
 
 def crypto_signals(comm: str, cmdline: str) -> list[str]:
-    """Return ['crypto_staging'] if the command encrypts/packs data. Pure.
+    """Return ['crypto_staging'] if the command encrypts/packs/encodes data.
 
-    Deliberately conservative: a tool is only flagged when used in its
-    encrypting mode (openssl enc, gpg -c, 7z -p, zip -e/-P, rclone crypt).
+    Deliberately conservative: a tool is only flagged in its encrypting mode
+    (openssl enc, gpg -c, 7z -p, zip -e/-P, rclone crypt, certutil -encode,
+    cipher /e).
     """
     argv = _argv(cmdline or "")
     if not argv:
         argv = [comm or ""]
-    tool = os.path.basename(argv[0]).lower() or (comm or "").lower()
+    tool = _tool_name(argv[0]) or _tool_name(comm)
     rest = [a.lower() for a in argv[1:]]
 
     if tool not in _CRYPTO_TOOLS:
         # also catch "python ... ; openssl enc" style where comm is the tool
-        tool = (comm or "").lower()
+        tool = _tool_name(comm)
         if tool not in _CRYPTO_TOOLS:
             return []
 
@@ -56,6 +67,10 @@ def crypto_signals(comm: str, cmdline: str) -> list[str]:
         hit = has("-e", "-p", "--encrypt", "--password")
     elif tool == "rclone":
         hit = any("crypt" in a for a in rest)
+    elif tool == "certutil":                         # LOLBin encode/decode
+        hit = has("-encode", "-decode", "encode", "decode")
+    elif tool == "cipher":                           # Windows EFS encrypt
+        hit = has("/e", "/encrypt")
 
     return ["crypto_staging"] if hit else []
 

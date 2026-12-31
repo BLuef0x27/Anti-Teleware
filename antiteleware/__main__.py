@@ -82,7 +82,8 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     if args.cmd == "version":
-        print(f"anti-teleware {__version__}")
+        from .collect import platform_name
+        print(f"anti-teleware {__version__} (platform: {platform_name()})")
         return 0
 
     nets, readers = _load_allowlist(args.allowlist)

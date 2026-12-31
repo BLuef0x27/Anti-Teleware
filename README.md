@@ -7,8 +7,8 @@ process on the host.**
 > to a third party without their knowledge.
 > **anti-teleware** finds the thing. It is not the thing.
 
-Anti-Teleware is a host-based, **read-only** detector for Linux. It watches for
-the one pattern that defines teleware:
+Anti-Teleware is a host-based, **read-only** detector for **Linux and
+Windows 10/11**. It watches for the one pattern that defines teleware:
 
 > a process **covertly reading a person's sensitive data** *and*
 > **silently sending it to a third party.**
@@ -74,6 +74,25 @@ Run with `sudo` to see processes you don't own (socket→PID mapping needs
 
 Exit codes: `0` clean, `2` findings, `1` error — CI/cron friendly.
 
+### Platforms
+
+| | Linux | Windows 10/11 |
+|---|---|---|
+| collection | `/proc` (stdlib) | PowerShell `Get-NetTCPConnection` + `Get-CimInstance Win32_Process` |
+| conn → process | socket inode via `/proc/<pid>/fd` | `OwningProcess` |
+| "headless" (`covert_background`) | no controlling TTY | session 0 (non-interactive service) |
+| binary/script inspection | `/proc/<pid>/exe` (survives deleted) + script | executable by path + script |
+| crypto libs mapped | `/proc/<pid>/maps` | — (crypto staging still detected via CLI/APIs) |
+| reverse-shell FDs | yes (std streams = socket) | — (use cmdline/binary heuristics) |
+| open-file sensitive access | `/proc/<pid>/fd` | best-effort (no open-handle enum without Sysinternals `handle.exe`) |
+
+The entire detection layer is shared — same signals, same scores, same JSONL
+schema — so a finding reads the same on either OS. Run an elevated shell
+(Administrator) on Windows to see other users' processes. Windows-specific
+indicators are covered: DPAPI master keys, Credential Manager/Vault, SAM/SYSTEM
+hives, `ntds.dit`, Edge/IE stores, `netsh portproxy` and `plink` tunnels,
+`certutil -encode` / `cipher /e`, and PowerShell/.NET web + crypto APIs.
+
 ## What a finding looks like
 
 ```
@@ -100,14 +119,16 @@ unlawful.
 
 ```
 antiteleware/
-  classify.py       pure: destination buckets, sensitive-path + known-reader logic
-  detect.py         pure: signal scoring + the exfil/tunnel correlations
-  tunnels.py        pure: tunnel tools, ssh forwards, reverse-shell shape
-  crypto.py         pure: payload-encryption CLIs + crypto-lib detection
-  binary_inspect.py binary/script string + entropy + crypto inspection (read-only /proc)
-  proc_linux.py     read-only /proc collection (testable parsers)
-  monitor.py        one-shot + continuous engine, beacon tracker
-  __main__.py       CLI
+  classify.py        pure: destination buckets, sensitive-path + known-reader logic
+  detect.py          pure: signal scoring + the exfil/tunnel/crypto correlations
+  tunnels.py         pure: tunnel tools, ssh/plink forwards, netsh, reverse-shell
+  crypto.py          pure: payload-encryption CLIs + crypto-lib detection
+  binary_inspect.py  cross-platform binary/script string + entropy + crypto inspection
+  collect.py         platform dispatcher -> snapshot()
+  proc_linux.py      read-only /proc collection (Linux, testable parsers)
+  collect_windows.py read-only PowerShell collection (Windows, testable parser)
+  monitor.py         one-shot + continuous engine, beacon tracker
+  __main__.py        CLI
 tests/           unittest (no network, no live /proc needed)
 config/          allowlist example
 docs/            detection model + limits

@@ -3,4 +3,4 @@
 anti-teleware (n.): the opposite of teleware -- it finds the thing, it is not
 the thing. Read-only, consent-respecting host monitoring for authorized use.
 """
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -39,6 +39,23 @@ class TestCryptoSignals(unittest.TestCase):
         self.assertEqual(crypto.crypto_signals("gpg", "gpg --verify sig"), [])
         self.assertEqual(crypto.crypto_signals("tar", "tar czf a.tgz dir"), [])
 
+    def test_certutil_encode(self):
+        self.assertEqual(
+            crypto.crypto_signals("certutil.exe", "certutil -encode loot.bin loot.b64"),
+            ["crypto_staging"])
+        self.assertEqual(
+            crypto.crypto_signals("certutil.exe", "certutil -hashfile x.exe SHA256"),
+            [])
+
+    def test_cipher_encrypt(self):
+        self.assertEqual(crypto.crypto_signals("cipher.exe", "cipher /e C:\\loot"),
+                         ["crypto_staging"])
+
+    def test_windows_openssl_exe(self):
+        self.assertEqual(
+            crypto.crypto_signals("openssl.exe", r"C:\t\openssl.exe enc -aes-256-cbc -in d"),
+            ["crypto_staging"])
+
     def test_maps_crypto_libs(self):
         maps = ("7f0a 00:00 /usr/lib/x86_64-linux-gnu/libsodium.so.23\n"
                 "7f0b 00:00 /usr/lib/x86_64-linux-gnu/libssl.so.3\n")

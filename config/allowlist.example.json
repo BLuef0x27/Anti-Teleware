@@ -7,6 +7,8 @@
   ],
   "known_readers": {
     "cloud_creds": ["aws", "gcloud", "terraform", "kubectl", "python3"],
-    "dotenv": ["node", "python3", "docker-compose"]
+    "dotenv": ["node", "python3", "docker-compose"],
+    "dpapi": ["lsass", "svchost"],
+    "windows_creds": ["vaultcmd", "rundll32"]
   }
 }

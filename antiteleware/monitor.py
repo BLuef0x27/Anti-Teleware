@@ -12,7 +12,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 
-from . import binary_inspect, detect, proc_linux
+from . import binary_inspect, collect, detect
 
 
 def _now_iso() -> str:
@@ -71,7 +71,7 @@ class Monitor:
     def run_once(self) -> list[dict]:
         ts = time.time()
         findings = []
-        for obs in proc_linux.snapshot():
+        for obs in collect.snapshot():
             if self.resolve_dns and obs.get("rem_ip"):
                 obs["rem_host"] = _reverse_dns(obs["rem_ip"])
             beaconing = self.beacons.observe(obs, ts)
@@ -83,8 +83,9 @@ class Monitor:
                 beaconing=beaconing, known_readers=self.known_readers)
             report = None
             if obs.get("pid") and (self.inspect_binaries or first["score"] >= 3):
-                report = binary_inspect.inspect_pid(
-                    obs["pid"], allowlist_nets=self.allowlist_nets)
+                report = binary_inspect.inspect_process(
+                    obs["pid"], exe=obs.get("exe"), cmdline=obs.get("cmdline"),
+                    comm=obs.get("comm"), allowlist_nets=self.allowlist_nets)
             f = detect.score_observation(
                 obs, allowlist_nets=self.allowlist_nets, beaconing=beaconing,
                 known_readers=self.known_readers, binary_report=report)

@@ -2,8 +2,12 @@
 
 Anti-Teleware detects one thing well: **a process covertly reading a person's
 sensitive data and silently shipping bytes to a third party.** It is host-based,
-read-only, and Linux-only (reads `/proc`). It never blocks, kills, or modifies
-anything — it observes and scores.
+read-only, and runs on **Linux** (`/proc`) and **Windows 10/11** (PowerShell).
+It never blocks, kills, or modifies anything — it observes and scores.
+
+The detection layer (`classify`/`detect`/`tunnels`/`crypto`/`binary_inspect`) is
+pure and platform-agnostic; only *collection* differs per OS, behind
+`collect.snapshot()`. So every signal, score and finding is identical on both.
 
 ## The core correlation
 
@@ -99,10 +103,37 @@ head-on:
 - **Allowlist your own infra** in `config/allowlist.json` so internal telemetry
   you consented to is not "third party".
 
+## Windows 10/11 specifics
+
+Collection uses built-in PowerShell only (`Get-NetTCPConnection` +
+`Get-CimInstance Win32_Process`) — no install, no third-party deps. Mappings:
+
+- **`covert_background`** = **session 0** (non-interactive services), the Windows
+  analogue of "no controlling TTY".
+- **Sensitive targets** added: DPAPI master keys (`…\Microsoft\Protect\…`),
+  Credential Manager / Vault, SAM/SYSTEM/SECURITY hives, `ntds.dit`, Edge/IE
+  login stores, `.rdg`. Browser `.exe` names are allowlisted for their own stores.
+- **Tunnels**: `netsh interface portproxy` (built-in relay), `plink -R/-L/-D`,
+  and the `.exe` forms of ngrok/chisel/cloudflared/frpc.
+- **Payload crypto / encoding**: `certutil -encode/-decode`, `cipher /e`,
+  `openssl.exe enc`, plus PowerShell/.NET `AesManaged` / `System.Security.Cryptography`.
+- **Exfil APIs** (script source): `Invoke-WebRequest`, `Invoke-RestMethod`,
+  `Net.WebClient.UploadData`, `Net.Sockets.TCPClient`, `[Convert]::ToBase64String`,
+  `Get-Clipboard`, `BitsTransfer`.
+
+**Windows gaps to be honest about:** reverse-shell FD detection is Linux-only
+(no `/proc/<pid>/fd`); on Windows it's inferred from cmdline/binary patterns
+(`Net.Sockets.TCPClient`, `powershell -nop -w hidden -enc …`). Open-handle
+enumeration (which process holds `Login Data` open *right now*) needs Sysinternals
+`handle.exe`; without it, Windows sensitive-file access is best-effort and the
+tool leans on egress + tunnels + binary/script + crypto signals. `/proc/maps`
+crypto-lib context has no Windows equivalent (it was context-only anyway).
+
 ## Known limits (be honest in a review)
 
 - **Visibility needs privilege.** Mapping sockets to PIDs for processes you don't
-  own needs root/`CAP_SYS_PTRACE`. Unprivileged, you see only your own processes.
+  own needs root/`CAP_SYS_PTRACE` on Linux, or an elevated (Administrator) shell
+  on Windows. Unprivileged, you see only your own processes.
 - **Content, not confirmation.** It sees *that* a process reads creds and *that*
   it egresses; it does not read the TLS payload, so it infers exfil from
   behaviour, not from decrypted bytes. Pair with egress proxy/DLP for proof.

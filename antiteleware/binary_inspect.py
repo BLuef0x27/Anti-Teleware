@@ -12,8 +12,11 @@ from __future__ import annotations
 import math
 import os
 import re
+import sys
 
 from . import classify, crypto
+
+IS_LINUX = sys.platform.startswith("linux")
 
 _PRINTABLE = re.compile(rb"[\x20-\x7e]{6,}")
 URL_RE = re.compile(r"https?://([^/\s\"']+)", re.IGNORECASE)
@@ -34,6 +37,11 @@ SCRIPT_EXFIL = (
     "b64encode(os.environ", "base64.b64encode", "socket.connect",
     "subprocess.Popen", "os.popen", "pty.spawn", "pyperclip.paste",
     "ImageGrab.grab", "mss(", "keyboard.on_press", "pynput",
+    # PowerShell / .NET agents (Windows)
+    "Invoke-WebRequest", "Invoke-RestMethod", "Net.WebClient",
+    "WebClient).UploadData", "UploadFile", "UploadString",
+    "Net.Sockets.TCPClient", "System.Net.Http", "BitsTransfer",
+    "[Convert]::ToBase64String", "Get-Clipboard", "GetAsyncKeyState",
 )
 
 # payload-encryption APIs in script source (NOT transport TLS). Means the agent
@@ -43,10 +51,14 @@ SCRIPT_CRYPTO = (
     "cryptography.fernet", "Fernet(", "nacl.secret", "nacl.public",
     "PKCS1_OAEP", "rsa.encrypt", "pyAesCrypt", "cryptg",
     "xor_bytes", "itertools.cycle(key",
+    # PowerShell / .NET payload crypto (Windows)
+    "System.Security.Cryptography", "AesManaged", "RijndaelManaged",
+    "AesCryptoServiceProvider", "ConvertTo-SecureString", "ProtectedData",
 )
 
-_SCRIPT_INTERPRETERS = ("python", "python3", "node", "nodejs", "ruby",
-                        "perl", "bash", "sh", "php", "lua")
+_SCRIPT_INTERPRETERS = ("python", "python3", "pythonw", "node", "nodejs",
+                        "ruby", "perl", "bash", "sh", "php", "lua",
+                        "powershell", "pwsh", "wscript", "cscript")
 
 
 def extract_strings(data: bytes, min_len: int = 6) -> list[str]:
@@ -130,9 +142,10 @@ def _read_bytes(path: str, max_bytes: int) -> bytes | None:
 
 
 def _script_path(cmdline: str, cwd: str | None) -> str | None:
-    toks = cmdline.split()
+    toks = (cmdline or "").split()
     for t in toks[1:]:
-        if t.startswith("-"):
+        t = t.strip('"')
+        if t.startswith(("-", "/")) and len(t) <= 3:   # a flag like -c or /c
             continue
         if os.path.isabs(t) and os.path.exists(t):
             return t
@@ -140,27 +153,39 @@ def _script_path(cmdline: str, cwd: str | None) -> str | None:
             cand = os.path.join(cwd, t)
             if os.path.exists(cand):
                 return cand
-        if "." in os.path.basename(t):   # first file-looking arg
+        if "." in os.path.basename(t.replace("\\", "/")):  # first file-looking arg
             return t
     return None
 
 
-def inspect_pid(pid: int, *, allowlist_nets=(), max_bytes: int = 4_000_000) -> dict:
-    """Inspect a live process's binary (and script, if interpreted). Read-only."""
+def inspect_process(pid: int, *, exe: str | None = None, cmdline: str | None = None,
+                    comm: str | None = None, allowlist_nets=(),
+                    max_bytes: int = 4_000_000) -> dict:
+    """Inspect a live process's binary (and script, if interpreted). Read-only.
+
+    Cross-platform: on Linux reads /proc/<pid>/exe (survives deleted binaries)
+    and /proc/<pid>/maps; elsewhere reads the executable by its `exe` path. The
+    string/entropy/crypto scanners are identical on every OS.
+    """
     result = {"pid": pid, "signals": [], "detail": {}, "packed": False,
               "entropy": None, "inspected": []}
 
-    # crypto libraries mapped into the process. CONTEXT ONLY -- not scored:
-    # libgcrypt/libsodium are mapped by countless benign GUI apps (verified live
-    # against librewolf), so a loaded lib alone proves nothing. The intentful
-    # signals (crypto_staging / encrypts_before_exfil) carry the weight instead.
-    maps = _read_bytes(f"/proc/{pid}/maps", max_bytes)
-    if maps:
-        libs = crypto.maps_crypto_libs(maps.decode("utf-8", "replace"))
-        if libs:
-            result["detail"]["crypto_libs"] = libs
+    # crypto libraries mapped into the process (Linux only). CONTEXT ONLY -- not
+    # scored: libgcrypt/libsodium are mapped by countless benign GUI apps
+    # (verified live against librewolf), so a loaded lib alone proves nothing.
+    if IS_LINUX:
+        maps = _read_bytes(f"/proc/{pid}/maps", max_bytes)
+        if maps:
+            libs = crypto.maps_crypto_libs(maps.decode("utf-8", "replace"))
+            if libs:
+                result["detail"]["crypto_libs"] = libs
 
-    data = _read_bytes(f"/proc/{pid}/exe", max_bytes)
+    # the executable bytes
+    data = None
+    if IS_LINUX and os.path.exists(f"/proc/{pid}/exe"):
+        data = _read_bytes(f"/proc/{pid}/exe", max_bytes)   # handles (deleted)
+    elif exe and "(deleted)" not in exe and os.path.exists(exe):
+        data = _read_bytes(exe, max_bytes)
     if data:
         result["inspected"].append("exe")
         result["entropy"] = round(shannon_entropy(data[:262144]), 3)
@@ -170,16 +195,21 @@ def inspect_pid(pid: int, *, allowlist_nets=(), max_bytes: int = 4_000_000) -> d
         scan = scan_strings(extract_strings(data), allowlist_nets=allowlist_nets)
         _merge(result, scan)
 
-    comm = (open(f"/proc/{pid}/comm").read().strip()
-            if os.path.exists(f"/proc/{pid}/comm") else "")
-    if any(comm.startswith(i) for i in _SCRIPT_INTERPRETERS):
+    # interpreted agents: scan the script named on the command line
+    if comm is None and IS_LINUX and os.path.exists(f"/proc/{pid}/comm"):
+        comm = open(f"/proc/{pid}/comm").read().strip()
+    ncomm = classify.norm_comm(comm or "")
+    if cmdline is None and IS_LINUX and os.path.exists(f"/proc/{pid}/cmdline"):
         cmdline = (open(f"/proc/{pid}/cmdline", "rb").read()
                    .replace(b"\x00", b" ").decode("utf-8", "replace").strip())
-        try:
-            cwd = os.readlink(f"/proc/{pid}/cwd")
-        except OSError:
-            cwd = None
-        sp = _script_path(cmdline, cwd)
+    if any(ncomm.startswith(i) for i in _SCRIPT_INTERPRETERS):
+        cwd = None
+        if IS_LINUX:
+            try:
+                cwd = os.readlink(f"/proc/{pid}/cwd")
+            except OSError:
+                cwd = None
+        sp = _script_path(cmdline or "", cwd)
         if sp:
             src = _read_bytes(sp, max_bytes)
             if src:
@@ -189,6 +219,10 @@ def inspect_pid(pid: int, *, allowlist_nets=(), max_bytes: int = 4_000_000) -> d
                 _merge(result, scan)
     result["signals"] = sorted(set(result["signals"]))
     return result
+
+
+# backwards-compatible alias
+inspect_pid = inspect_process
 
 
 def _merge(result: dict, scan: dict):

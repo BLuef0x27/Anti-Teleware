@@ -94,17 +94,28 @@ SENSITIVE_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"/etc/gshadow", "system_secrets"),
     (r"/wallet\.dat", "crypto_wallet"),
     (r"/\.electrum/", "crypto_wallet"),
+    # --- Windows-specific targets (paths are normalised to '/' before match) ---
+    (r"/microsoft/protect/", "dpapi"),              # DPAPI master keys
+    (r"/microsoft/credentials/", "windows_creds"),  # Credential Manager
+    (r"/microsoft/vault/", "windows_creds"),
+    (r"/system32/config/(sam|security|system)", "system_secrets"),
+    (r"/ntds\.dit", "ad_database"),
+    (r"/\.rdg$", "rdp_creds"),                       # RDCMan stored creds
 )
 
 _COMPILED = tuple((re.compile(p, re.IGNORECASE), c) for p, c in SENSITIVE_PATTERNS)
 
 
 def sensitive_hits(paths: Iterable[str]) -> list[dict]:
-    """Return [{path, category}] for every open path that looks sensitive."""
+    """Return [{path, category}] for every open path that looks sensitive.
+
+    Windows backslashes are normalised to '/' so one pattern set covers both.
+    """
     out = []
     for path in paths:
+        norm = path.replace("\\", "/")
         for rx, cat in _COMPILED:
-            if rx.search(path):
+            if rx.search(norm):
                 out.append({"path": path, "category": cat})
                 break
     return out
@@ -126,20 +137,28 @@ DEFAULT_KNOWN_READERS: dict[str, tuple[str, ...]] = {
     # flagged if it reads SSH keys or cloud creds; only its own store is exempt.
     "browser_creds": ("firefox", "librewolf", "chrome", "chromium",
                       "google-chrome", "brave", "brave-browser", "msedge",
-                      "opera", "vivaldi", "thunderbird", "Isolated Web Co",
-                      "Web Content", "WebExtensions"),
+                      "msedgewebview2", "iexplore", "opera", "vivaldi",
+                      "thunderbird", "Isolated Web Co", "Web Content",
+                      "WebExtensions"),
     "browser_cookies": ("firefox", "librewolf", "chrome", "chromium",
                         "google-chrome", "brave", "brave-browser", "msedge",
-                        "opera", "vivaldi", "thunderbird", "curl", "wget",
-                        "Isolated Web Co", "Web Content", "WebExtensions"),
+                        "msedgewebview2", "iexplore", "opera", "vivaldi",
+                        "thunderbird", "curl", "wget", "Isolated Web Co",
+                        "Web Content", "WebExtensions"),
 }
+
+
+def norm_comm(comm: str) -> str:
+    """Lowercase a process name and drop a trailing .exe, for matching."""
+    comm = (comm or "").lower()
+    return comm[:-4] if comm.endswith(".exe") else comm
 
 
 def unexpected_sensitive(hits: list[dict], comm: str,
                          known_readers: dict | None = None) -> list[dict]:
     """Filter sensitive hits down to those this process has no business reading."""
     known = known_readers if known_readers is not None else DEFAULT_KNOWN_READERS
-    comm = (comm or "").lower()
+    comm = norm_comm(comm)
     out = []
     for h in hits:
         allowed = known.get(h["category"], ())
@@ -149,18 +168,24 @@ def unexpected_sensitive(hits: list[dict], comm: str,
 
 
 def looks_covert_path(exe: str | None) -> bool:
-    """True if the binary runs from a place malware favours."""
+    """True if the binary runs from a place malware favours (Linux or Windows)."""
     if not exe:
         return False
     low = exe.lower()
     if "(deleted)" in low:
         return True
-    suspect = ("/tmp/", "/var/tmp/", "/dev/shm/", "/run/user/")
-    if any(s in low for s in suspect):
+    norm = low.replace("\\", "/")
+    suspect = (
+        "/tmp/", "/var/tmp/", "/dev/shm/", "/run/user/",        # Linux
+        "/appdata/local/temp/", "/appdata/roaming/temp/",       # Windows
+        "/windows/temp/", "/programdata/temp/", "/users/public/",
+        "/$recycle.bin/", "c:/temp/", "/perflogs/",
+    )
+    if any(s in norm for s in suspect):
         return True
     # a hidden directory component, e.g. /home/u/.hidden/x -- but NOT the
     # well-known XDG dotdirs where apps legitimately install.
     benign = {".local", ".cache", ".config", ".var", ".steam", ".mozilla"}
-    parts = exe.split("/")
+    parts = norm.split("/")
     return any(p.startswith(".") and p not in (".", "..") and p not in benign
                for p in parts[:-1])

@@ -8,9 +8,14 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +28,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Config is valid JSON
         run: python -I -c "import json,glob; [json.load(open(f)) for f in glob.glob('config/*.json')]"
-      - name: CLI smoke (scan runs read-only, non-zero only means findings)
+      - name: CLI smoke (scan runs read-only; non-zero only means findings)
         run: python -m antiteleware scan --no-color || true
-      - name: CLI version
+      - name: CLI version (reports platform)
         run: python -m antiteleware version

@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import os
 import shlex
+import sys
+
+_WIN = sys.platform.startswith("win")
 
 # process/command names that exist to move traffic through a tunnel
+# (Windows .exe suffixes are stripped before matching, so list bare names)
 TUNNEL_TOOLS = {
     "ngrok", "chisel", "cloudflared", "frpc", "frps", "socat", "gost",
     "wstunnel", "stunnel", "stunnel4", "proxychains", "proxychains4",
-    "ptunnel", "ssf", "hans", "udptunnel", "sshuttle",
+    "ptunnel", "ssf", "hans", "udptunnel", "sshuttle", "plink", "bore",
 }
 
 # tunnels that smuggle data over DNS specifically
@@ -26,22 +30,25 @@ _SSH_TUNNEL_OPTS = ("-L", "-R", "-D", "-w")
 
 def _argv(cmdline: str) -> list[str]:
     try:
-        return shlex.split(cmdline)
+        return shlex.split(cmdline or "", posix=not _WIN)
     except ValueError:
-        return cmdline.split()
+        return (cmdline or "").split()
 
 
 def _basename(tok: str) -> str:
-    return os.path.basename(tok).lower()
+    # handle both / and \ regardless of host OS, and drop .exe
+    base = tok.replace("\\", "/").rsplit("/", 1)[-1].lower().strip('"')
+    return base[:-4] if base.endswith(".exe") else base
 
 
 def tunnel_signals(comm: str, cmdline: str) -> list[str]:
     """Return tunnel-related signal names for a process. Pure, no I/O."""
-    comm = (comm or "").lower()
+    comm = _basename(comm or "")
     argv = _argv(cmdline or "")
     names = {comm}
     if argv:
         names.add(_basename(argv[0]))
+    rest = [a.lower() for a in argv[1:]]
     sigs: list[str] = []
 
     if names & DNS_TUNNEL_TOOLS:
@@ -49,14 +56,19 @@ def tunnel_signals(comm: str, cmdline: str) -> list[str]:
     elif names & TUNNEL_TOOLS:
         sigs.append("tunnel_tool")
 
-    # ssh used as a tunnel (forward/reverse/dynamic/tun) -- distinct from a
-    # normal interactive ssh, which has none of these options
-    is_ssh = "ssh" in names or any(_basename(a) == "ssh" for a in argv[:1])
+    # Windows: `netsh interface portproxy` is a built-in TCP relay
+    if "netsh" in names and "portproxy" in rest:
+        sigs.append("tunnel_tool")
+
+    # ssh/plink used as a tunnel (forward/reverse/dynamic/tun) -- distinct from
+    # a normal interactive session, which has none of these options
+    is_ssh = bool({"ssh", "plink"} & names)
     if is_ssh:
         for a in argv[1:]:
             if a in _SSH_TUNNEL_OPTS or any(
                     a.startswith(o) for o in _SSH_TUNNEL_OPTS):
-                sigs.append("ssh_port_forward")
+                if "ssh_port_forward" not in sigs:
+                    sigs.append("ssh_port_forward")
                 break
     return sigs
 
