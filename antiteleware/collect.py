@@ -15,6 +15,8 @@ def platform_name() -> str:
         return "linux"
     if sys.platform.startswith("win"):
         return "windows"
+    if sys.platform == "darwin":
+        return "macos"
     return sys.platform
 
 
@@ -26,4 +28,7 @@ def snapshot() -> list[dict]:
     if plat == "windows":
         from . import collect_windows
         return collect_windows.snapshot()
+    if plat == "macos":
+        from . import collect_macos
+        return collect_macos.snapshot()
     return []

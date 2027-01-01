@@ -107,6 +107,11 @@ SENSITIVE_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"/system32/config/(sam|security|system)", "system_secrets"),
     (r"/ntds\.dit", "ad_database"),
     (r"/\.rdg$", "rdp_creds"),                       # RDCMan stored creds
+    # --- macOS-specific targets ---
+    (r"/library/keychains/", "keychain"),
+    (r"\.keychain(-db)?$", "keychain"),
+    (r"/cookies\.binarycookies$", "browser_cookies"),        # Safari
+    (r"/containers/com\.apple\.safari/.*cookies", "browser_cookies"),
 )
 
 _COMPILED = tuple((re.compile(p, re.IGNORECASE), c) for p, c in SENSITIVE_PATTERNS)
@@ -142,6 +147,9 @@ DEFAULT_KNOWN_READERS: dict[str, tuple[str, ...]] = {
                       "systemd-logind", "logind", "libinput", "ibus-daemon",
                       "fcitx", "fcitx5", "udevadm", "plymouthd"),
     "keyring": ("gnome-keyring-d", "gnome-keyring", "keyringd"),
+    # macOS Keychain: the security subsystem + Safari read it legitimately
+    "keychain": ("securityd", "security", "trustd", "keychain", "safari",
+                 "loginwindow", "secinitd", "coreauthd"),
     "system_secrets": ("passwd", "sshd", "login", "su", "sudo", "unix_chkpwd"),
     # browsers/mail clients reading their OWN profile is expected -- the #1 FP
     # for this detection (confirmed live against librewolf). A browser is still
@@ -154,8 +162,8 @@ DEFAULT_KNOWN_READERS: dict[str, tuple[str, ...]] = {
     "browser_cookies": ("firefox", "librewolf", "chrome", "chromium",
                         "google-chrome", "brave", "brave-browser", "msedge",
                         "msedgewebview2", "iexplore", "opera", "vivaldi",
-                        "thunderbird", "curl", "wget", "Isolated Web Co",
-                        "Web Content", "WebExtensions"),
+                        "thunderbird", "safari", "com.apple.safari", "curl",
+                        "wget", "Isolated Web Co", "Web Content", "WebExtensions"),
 }
 
 
@@ -165,15 +173,21 @@ def norm_comm(comm: str) -> str:
     return comm[:-4] if comm.endswith(".exe") else comm
 
 
+def _squash(s: str) -> str:
+    """Fold a process/reader name for matching: drop spaces/hyphens/dots so a
+    macOS app name ("Google Chrome") matches a reader token ("google-chrome")."""
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
 def unexpected_sensitive(hits: list[dict], comm: str,
                          known_readers: dict | None = None) -> list[dict]:
     """Filter sensitive hits down to those this process has no business reading."""
     known = known_readers if known_readers is not None else DEFAULT_KNOWN_READERS
-    comm = norm_comm(comm)
+    cn = _squash(norm_comm(comm))
     out = []
     for h in hits:
-        allowed = known.get(h["category"], ())
-        if not any(comm == a or comm.startswith(a) for a in allowed):
+        allowed = [_squash(a) for a in known.get(h["category"], ())]
+        if not any(cn == a or (a and cn.startswith(a)) for a in allowed):
             out.append(h)
     return out
 

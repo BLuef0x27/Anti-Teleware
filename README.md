@@ -7,8 +7,8 @@ process on the host.**
 > to a third party without their knowledge.
 > **anti-teleware** finds the thing. It is not the thing.
 
-Anti-Teleware is a host-based, **read-only** detector for **Linux and
-Windows 10/11**. It watches for the one pattern that defines teleware:
+Anti-Teleware is a host-based, **read-only** detector for **Linux, Windows 10/11,
+and macOS**. It watches for the one pattern that defines teleware:
 
 > a process **covertly reading a person's sensitive data** *and*
 > **silently sending it to a third party.**
@@ -98,22 +98,24 @@ Exit codes: `0` clean, `2` findings, `1` error — CI/cron friendly.
 
 ### Platforms
 
-| | Linux | Windows 10/11 |
-|---|---|---|
-| collection | `/proc` (stdlib) | PowerShell `Get-NetTCPConnection` + `Get-CimInstance Win32_Process` |
-| conn → process | socket inode via `/proc/<pid>/fd` | `OwningProcess` |
-| "headless" (`covert_background`) | no controlling TTY | session 0 (non-interactive service) |
-| binary/script inspection | `/proc/<pid>/exe` (survives deleted) + script | executable by path + script |
-| crypto libs mapped | `/proc/<pid>/maps` | — (crypto staging still detected via CLI/APIs) |
-| reverse-shell FDs | yes (std streams = socket) | — (use cmdline/binary heuristics) |
-| open-file sensitive access | `/proc/<pid>/fd` | best-effort (no open-handle enum without Sysinternals `handle.exe`) |
+| | Linux | Windows 10/11 | macOS |
+|---|---|---|---|
+| collection | `/proc` (stdlib) | PowerShell `Get-NetTCPConnection` + CIM `Win32_Process` | `lsof` + `ps` |
+| conn → process | socket inode via `/proc/<pid>/fd` | `OwningProcess` | `lsof -iTCP` |
+| "headless" (`covert_background`) | no controlling TTY | session 0 (non-interactive service) | no controlling tty (`??`) |
+| binary/script inspection | `/proc/<pid>/exe` (survives deleted) + script | executable by path + script | executable by path + script |
+| crypto libs mapped | `/proc/<pid>/maps` | — (crypto staging still via CLI/APIs) | — |
+| reverse-shell FDs | yes (std streams = socket) | — (cmdline/binary heuristics) | — (cmdline/binary heuristics) |
+| open-file sensitive access | `/proc/<pid>/fd` | best-effort (needs Sysinternals `handle.exe`) | `lsof -p` (REG files) |
 
-The entire detection layer is shared — same signals, same scores, same JSONL
-schema — so a finding reads the same on either OS. Run an elevated shell
-(Administrator) on Windows to see other users' processes. Windows-specific
-indicators are covered: DPAPI master keys, Credential Manager/Vault, SAM/SYSTEM
-hives, `ntds.dit`, Edge/IE stores, `netsh portproxy` and `plink` tunnels,
-`certutil -encode` / `cipher /e`, and PowerShell/.NET web + crypto APIs.
+The entire detection layer is shared — same signals, scores and JSONL schema —
+so a finding reads the same on every OS. Run an elevated shell to see other users'
+processes (Administrator on Windows; `sudo` on macOS for full `lsof -p` coverage).
+OS-specific sensitive targets are covered: **Windows** — DPAPI, Credential
+Vault, SAM/SYSTEM, `ntds.dit`, Edge/IE, `netsh portproxy`/`plink`,
+`certutil -encode`/`cipher /e`, PowerShell/.NET APIs; **macOS** — the login/System
+Keychain and Safari `Cookies.binarycookies`, with the `security` subsystem and
+Safari allowlisted for their own reads.
 
 ## What a finding looks like
 
@@ -152,6 +154,7 @@ antiteleware/
   collect.py         platform dispatcher -> snapshot()
   proc_linux.py      read-only /proc collection (Linux, testable parsers)
   collect_windows.py read-only PowerShell collection (Windows, testable parser)
+  collect_macos.py   read-only lsof + ps collection (macOS, testable parsers)
   audit_linux.py     auditd open-event feed (read-then-close coverage)
   monitor.py         one-shot + continuous engine, beacon tracker
   __main__.py        CLI
