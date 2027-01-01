@@ -83,6 +83,9 @@ def main(argv=None):
 
     s = sub.add_parser("scan", parents=[common], help="one-shot sweep")
     s.add_argument("--json", action="store_true", help="emit findings as JSONL")
+    s.add_argument("--format", choices=["text", "jsonl", "ecs", "cef", "vantage"],
+                   default="text",
+                   help="ecs/cef = SIEM ingest; vantage = vantage-soc analyst Alert")
     s.add_argument("--no-color", action="store_true")
 
     m = sub.add_parser("monitor", parents=[common], help="continuous watch")
@@ -107,7 +110,16 @@ def main(argv=None):
 
     if args.cmd == "scan":
         findings = mon.run_once()
-        if args.json:
+        fmt = "jsonl" if args.json else args.format
+        if fmt in ("ecs", "vantage"):
+            from .formats import FORMATTERS
+            for f in findings:
+                print(json.dumps(FORMATTERS[fmt](f)))
+        elif fmt == "cef":
+            from .formats import to_cef
+            for f in findings:
+                print(to_cef(f))
+        elif fmt == "jsonl":
             for f in findings:
                 print(json.dumps(f))
         else:
