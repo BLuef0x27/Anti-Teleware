@@ -83,7 +83,9 @@ def to_ecs(finding: dict) -> dict:
     return doc
 
 
-def to_cef(finding: dict, version: str = "0.3.0") -> str:
+def to_cef(finding: dict, version: str | None = None) -> str:
+    if version is None:
+        from . import __version__ as version
     d = finding.get("destination", {})
     hdr = "|".join(["CEF:0", "Anti-Teleware", "anti-teleware", version,
                     rule_id(finding), _title(finding).replace("|", "/"),

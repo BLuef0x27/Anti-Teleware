@@ -40,6 +40,22 @@ It also looks **inside** the agent:
   `zip -e`, `rclone crypt`) and payload-crypto APIs in script source
   (`AES.new`, `Fernet`, `nacl`…). Transport TLS is *not* flagged; a merely-loaded
   crypto lib is context, not a verdict.
+- **Local-surveillance collection** — the *other* half of teleware: keyloggers
+  (a non-input-stack process reading `/dev/input/event*`), screen grab and
+  clipboard/webcam capture APIs. A capture signal + egress ⇒ `captured_surveillance_exfil`.
+- **Read-then-close access** (Linux, `--audit`) — folds recent sensitive file-opens
+  from the audit log in, so a process that reads a cred and closes it *between*
+  FD snapshots is still caught.
+- **Egress anomaly** (`--baseline` / `--learn`) — learn each process's normal
+  peers, then flag a never-before-seen third-party destination a data-reader reaches.
+- **Known-teleware artifacts** — named IOCs of reported modules (seed: the
+  *Umber Finch* Claude-Desktop telemetry module — `umber-finch.bin` / `umber-finch*.json`).
+  Vendor-neutral: covert collection + encrypted report is teleware whoever ships it.
+
+**SIEM output:** `--format ecs|cef|vantage` emits findings for Elastic/ArcSight
+or directly as a [vantage-soc](https://github.com/BLuef0x27/vantage-soc) analyst
+`Alert`, with MITRE ATT&CK techniques mapped per signal. Portable rule pack in
+[`detections/`](detections/) (Sigma + Suricata + auditd), honest about confidence.
 
 ## Install
 
@@ -60,6 +76,12 @@ python -m antiteleware scan --min-severity high --json
 
 # watch continuously; append findings to a trail; detect beaconing over time
 python -m antiteleware monitor --interval 30 --out findings.jsonl
+
+# read-then-close coverage (Linux, needs auditd + the watch rules), new-destination
+# anomaly (learn first in a known-good window), and SIEM output
+python -m antiteleware scan --audit
+python -m antiteleware scan --baseline egress.json --learn   # learn, then drop --learn
+python -m antiteleware scan --format ecs   # or cef | vantage
 
 # force binary/script inspection on every process, not just suspicious ones
 python -m antiteleware scan --inspect-binaries
@@ -123,14 +145,19 @@ antiteleware/
   detect.py          pure: signal scoring + the exfil/tunnel/crypto correlations
   tunnels.py         pure: tunnel tools, ssh/plink forwards, netsh, reverse-shell
   crypto.py          pure: payload-encryption CLIs + crypto-lib detection
-  binary_inspect.py  cross-platform binary/script string + entropy + crypto inspection
+  teleware_sigs.py   pure: named-IOC signatures for reported teleware modules
+  binary_inspect.py  cross-platform binary/script string + entropy + crypto + capture
+  formats.py         pure: ECS / CEF / vantage-soc Alert + MITRE ATT&CK map
+  baseline.py        egress baseline (new-destination anomaly)
   collect.py         platform dispatcher -> snapshot()
   proc_linux.py      read-only /proc collection (Linux, testable parsers)
   collect_windows.py read-only PowerShell collection (Windows, testable parser)
+  audit_linux.py     auditd open-event feed (read-then-close coverage)
   monitor.py         one-shot + continuous engine, beacon tracker
   __main__.py        CLI
 tests/           unittest (no network, no live /proc needed)
 config/          allowlist example
+detections/      portable Sigma + Suricata + auditd rules
 docs/            detection model + limits
 ```
 

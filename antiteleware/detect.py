@@ -11,7 +11,7 @@ Either half alone is usually benign. Together, covertly, is teleware.
 """
 from __future__ import annotations
 
-from . import classify, crypto, tunnels
+from . import classify, crypto, teleware_sigs, tunnels
 
 # signal -> weight
 WEIGHTS = {
@@ -27,6 +27,7 @@ WEIGHTS = {
     # --- local surveillance collection (harvesting the person, not just files) ---
     "input_capture": 3,          # reads /dev/input/event* = keylogger (non-input-stack)
     "capture_api": 3,            # keystroke/screen/clipboard/webcam API in script
+    "known_teleware_artifact": 4,  # named IOC of a reported teleware module
     # --- tunnels / covert channels ---
     "tunnel_tool": 3,            # ngrok/chisel/socat/cloudflared/...
     "ssh_port_forward": 3,       # ssh -L/-R/-D/-w
@@ -91,6 +92,11 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
         # reading live input devices (and not being the input stack) = keylogger
         if any(h["category"] == "input_capture" for h in unexpected):
             fire("input_capture")
+
+    # named IOC of a publicly-reported teleware module among the open files
+    artifacts = teleware_sigs.artifact_hits(obs.get("open_files", []))
+    if artifacts:
+        fire("known_teleware_artifact")
     # headless is only interesting when it's reaching *outside* -- LAN daemons
     # with no tty are ordinary and must not generate noise on their own.
     if obs.get("tty_nr", -1) == 0 and party == "third_party":
@@ -132,7 +138,8 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
     # a never-before-seen third-party peer is only interesting when the process
     # is ALSO collecting something -- otherwise it's just a browser hitting a new
     # CDN IP. Gated on a collection signal to avoid egress/IP-churn noise.
-    _collection = {"sensitive_access", "input_capture", "capture_api"}
+    _collection = {"sensitive_access", "input_capture", "capture_api",
+                   "known_teleware_artifact"}
     if (new_destination and party == "third_party"
             and _collection.intersection(signals)):
         fire("new_destination")
@@ -179,6 +186,7 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
         },
         "sensitive_access": unexpected,
         "sensitive_access_allowlisted": [h for h in hits if h not in unexpected],
+        "teleware_artifacts": artifacts,
         "signals": signals,
         "beaconing": beaconing,
         "reverse_shell_fd": bool(obs.get("reverse_shell_fd")),

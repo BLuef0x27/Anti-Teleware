@@ -40,15 +40,25 @@ to a **third party** — is the teleware signature. That co-occurrence earns the
 | `reverse_shell_fds` | 4 | stdin/stdout/stderr **are** the outbound socket |
 | `binary_embedded_ioc` | 3 | attacker token baked into the binary (`LD_PRELOAD`, `/dev/tcp/`, `/.ssh/id_`, `meterpreter` …) |
 | `binary_calls_home` | 3 | the binary embeds the exact host/IP it is connected to |
-| `script_exfil_api` | 3 | interpreted agent calls `requests.post` / `smtplib` / `b64encode(os.environ` / `pynput` … |
+| `script_exfil_api` | 3 | interpreted agent calls `requests.post` / `smtplib` / `b64encode(os.environ` … |
 | `packed_binary` | 2 | UPX magic or near-random entropy = hidden code |
-| `crypto_staging` | 3 | a crypto CLI encrypting data: `openssl enc`, `gpg -c`, `age`, `7z -p`, `zip -e`, `rclone crypt` |
-| `encrypts_before_exfil` | 3 | payload-crypto API in script source: `AES.new`, `ChaCha20`, `Fernet(`, `nacl.secret`, `PKCS1_OAEP` … |
+| `crypto_staging` | 3 | a crypto CLI encrypting data: `openssl enc`, `gpg -c`, `age`, `7z -p`, `zip -e`, `rclone crypt`, `certutil -encode`, `cipher /e` |
+| `encrypts_before_exfil` | 3 | payload-crypto API in script source: `AES.new`, `ChaCha20`, `Fernet(`, `nacl.secret`, `AesManaged` … |
+| `input_capture` | 3 | reads `/dev/input/event*` and is not the input stack = keylogger |
+| `capture_api` | 3 | keystroke/screen/clipboard/webcam API in script (`pynput`, `mss`, `ImageGrab`, `Get-Clipboard`, `GetAsyncKeyState` …) |
+| `known_teleware_artifact` | 4 | open file matches a named IOC of a reported teleware module (`umber-finch.bin`, `umber-finch*.json` …) |
+| `new_destination` | 2 | a third-party peer this process has never used — **only scores alongside a collection signal** (`--baseline`) |
 | **CORRELATION:exfil_of_sensitive_data** | **+4** | sensitive_access **and** third_party_egress together |
 | **CORRELATION:tunneled_exfil** | **+4** | a covert channel (tunnel/reverse-shell) **and** sensitive_access |
 | **CORRELATION:encrypted_exfil** | **+4** | payload crypto **and** sensitive_access **and** it's leaving the host |
+| **CORRELATION:captured_surveillance_exfil** | **+4** | a capture signal (keylog/screen/clipboard) **and** it's leaving the host (no sensitive *file* needed) |
 
 Severity bands: `critical ≥9`, `high ≥6`, `medium ≥4`, `low ≥2`.
+
+Read-then-close sensitive access (auditd, `--audit`), the egress baseline
+(`--baseline`), SIEM output (`--format ecs|cef|vantage` with a MITRE ATT&CK map),
+and the named-teleware-artifact layer are documented in the README and the
+[`detections/`](../detections/) rule pack.
 
 ## Looking inside the agent
 

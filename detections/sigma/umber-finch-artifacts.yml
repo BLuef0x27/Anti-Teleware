@@ -1,0 +1,36 @@
+title: Umber Finch teleware artifact written
+id: a1c0ffee-0001-4a2b-9c3d-umberfinch0001
+status: experimental
+description: >
+  Creation of the named on-disk artifacts of the "Umber Finch" device-scanning /
+  telemetry module reported inside Claude Desktop v20.3155.1 (Dec 2026): the
+  encrypted module resources/umber-finch.bin and the umber-finch.json / -2 / -3
+  key and report files. High confidence but POINT-IN-TIME and vendor-specific —
+  the module was reportedly removed after a closed test; a rename defeats this.
+  Pair with the behavioural rule and the host scanner for durable coverage.
+references:
+  - https://decrypt.co/385700/claude-desktop-spyware-keystrokes-scan-pc-anthropic
+  - https://www.bankinfosecurity.com/anthropic-faces-spyware-allegations-over-claude-desktop-a-33831
+author: BLuef0x27 (Anti-Teleware)
+date: 2027-01-01
+logsource:
+  category: file_event
+detection:
+  bin:
+    TargetFilename|endswith: '\umber-finch.bin'
+  bin_nix:
+    TargetFilename|contains: '/umber-finch.bin'
+  report_json:
+    TargetFilename|re: '(?i)umber-finch(-\d+)?\.json$'
+  condition: bin or bin_nix or report_json
+fields:
+  - Image
+  - TargetFilename
+falsepositives:
+  - A security tool or this repo storing the IOC name as sample/test data
+level: high
+tags:
+  - attack.collection
+  - attack.t1005
+  - attack.exfiltration
+  - attack.t1041

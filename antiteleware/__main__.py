@@ -39,6 +39,9 @@ def _print_finding(f, color):
         print(f"        reading: {cats}")
     if f.get("reverse_shell_fd"):
         print("        !! reverse-shell: std streams are the outbound socket")
+    if f.get("teleware_artifacts"):
+        print("        !! known teleware artifact: "
+              + ", ".join(a["sig"] for a in f["teleware_artifacts"]))
     bi = f.get("binary_inspection")
     if bi:
         if bi.get("third_party_hosts"):

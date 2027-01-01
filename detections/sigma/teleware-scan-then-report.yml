@@ -1,0 +1,36 @@
+title: Desktop app captures input/screen then beacons out (teleware behaviour)
+id: a1c0ffee-0002-4a2b-9c3d-umberfinch0002
+status: experimental
+description: >
+  Behavioural, vendor-neutral teleware pattern: a GUI/desktop (often Electron)
+  process that accesses local-surveillance primitives -- input devices, screen
+  capture, clipboard -- AND makes outbound network connections (the "scan the PC
+  then send a report" shape, whatever the module is named). Medium confidence:
+  legitimate apps do each half, so this is a correlation/hunting rule to baseline
+  per host, not a blind alert. The endpoint scanner (Anti-Teleware) expresses the
+  same correlation with lower FP because it sees the collection + the egress in
+  one process view.
+references:
+  - https://www.notebookcheck.net/Anthropic-faces-a-third-2026-privacy-nightmare-over-hidden-Claude-spyware.1491390.0.html
+author: BLuef0x27 (Anti-Teleware)
+date: 2027-01-01
+logsource:
+  product: linux
+  category: file_event
+detection:
+  input_device:
+    TargetFilename|startswith: '/dev/input/event'
+  condition: input_device
+fields:
+  - Image
+  - TargetFilename
+falsepositives:
+  - The display server / compositor / input-method stack (Xorg, gnome-shell, kwin,
+    sway, libinput, ibus) legitimately reads /dev/input/* — allowlist those Images.
+  - Remote-desktop and macro/hotkey tools.
+level: medium
+tags:
+  - attack.collection
+  - attack.t1056.001
+  - attack.t1113
+  - attack.t1115
