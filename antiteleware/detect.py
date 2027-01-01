@@ -23,6 +23,7 @@ WEIGHTS = {
     "beaconing": 3,              # regular-interval callbacks = telemetry cadence
     "ai_inference_dest": 1,      # egress to a model endpoint (context, not proof)
     "many_sensitive_categories": 1,
+    "new_destination": 2,        # a third-party peer this process has never used
     # --- local surveillance collection (harvesting the person, not just files) ---
     "input_capture": 3,          # reads /dev/input/event* = keylogger (non-input-stack)
     "capture_api": 3,            # keystroke/screen/clipboard/webcam API in script
@@ -57,7 +58,8 @@ def _severity(score: int) -> str:
 
 
 def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
-                      known_readers=None, binary_report=None) -> dict:
+                      known_readers=None, binary_report=None,
+                      new_destination=False) -> dict:
     """Score a single observation. Returns a finding dict (severity 'none' too).
 
     binary_report: optional dict from binary_inspect.inspect_pid(); its signals
@@ -126,6 +128,14 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
         if (dest_ip in embedded or (dest_host and dest_host in embedded)) \
                 and "binary_calls_home" not in signals:
             fire("binary_calls_home")
+
+    # a never-before-seen third-party peer is only interesting when the process
+    # is ALSO collecting something -- otherwise it's just a browser hitting a new
+    # CDN IP. Gated on a collection signal to avoid egress/IP-churn noise.
+    _collection = {"sensitive_access", "input_capture", "capture_api"}
+    if (new_destination and party == "third_party"
+            and _collection.intersection(signals)):
+        fire("new_destination")
 
     # the signature: covert collection + silent third-party exfil
     if "third_party_egress" in signals and "sensitive_access" in signals:

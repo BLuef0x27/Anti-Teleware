@@ -13,7 +13,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 
-from . import binary_inspect, collect, detect
+from . import baseline, binary_inspect, collect, detect
 
 
 def _now_iso() -> str:
@@ -60,7 +60,8 @@ def _reverse_dns(ip: str, timeout: float = 0.5) -> str | None:
 class Monitor:
     def __init__(self, allowlist_nets=(), known_readers=None, resolve_dns=False,
                  out_path: str | None = None, min_severity="low",
-                 inspect_binaries=False, use_audit=False, audit_window=300.0):
+                 inspect_binaries=False, use_audit=False, audit_window=300.0,
+                 baseline_path=None, baseline_learn=False):
         self.allowlist_nets = tuple(allowlist_nets)
         self.known_readers = known_readers
         self.resolve_dns = resolve_dns
@@ -70,6 +71,9 @@ class Monitor:
         self.use_audit = use_audit
         self.audit_window = audit_window
         self.beacons = BeaconTracker()
+        self.baseline_path = baseline_path
+        self.baseline_learn = baseline_learn
+        self._baseline = baseline.load(baseline_path) if baseline_path else None
 
     def run_once(self) -> list[dict]:
         ts = time.time()
@@ -93,12 +97,23 @@ class Monitor:
                 obs["open_files"] = merged
                 obs["audit_opened"] = extra
             beaconing = self.beacons.observe(obs, ts)
+            # egress baseline: is this a third-party peer the process has never
+            # used? In learn mode we only record; in enforce mode we also flag.
+            new_dest = False
+            if self._baseline is not None and obs.get("rem_ip"):
+                ident, dest = baseline.identity(obs), baseline.dest_key(obs)
+                party = detect.classify.classify_destination(
+                    obs["rem_ip"], self.allowlist_nets)
+                if party == "third_party" and dest:
+                    was_new = not baseline.is_known(self._baseline, ident, dest)
+                    baseline.record(self._baseline, ident, dest, ts)
+                    new_dest = was_new and not self.baseline_learn
             # cheap first pass; inspect the binary only if it already looks
             # interesting (or inspection was forced) -- reading MBs per proc
             # on every quiet connection would be wasteful.
             first = detect.score_observation(
-                obs, allowlist_nets=self.allowlist_nets,
-                beaconing=beaconing, known_readers=self.known_readers)
+                obs, allowlist_nets=self.allowlist_nets, beaconing=beaconing,
+                known_readers=self.known_readers, new_destination=new_dest)
             report = None
             if obs.get("pid") and (self.inspect_binaries or first["score"] >= 3):
                 report = binary_inspect.inspect_process(
@@ -106,11 +121,14 @@ class Monitor:
                     comm=obs.get("comm"), allowlist_nets=self.allowlist_nets)
             f = detect.score_observation(
                 obs, allowlist_nets=self.allowlist_nets, beaconing=beaconing,
-                known_readers=self.known_readers, binary_report=report)
+                known_readers=self.known_readers, binary_report=report,
+                new_destination=new_dest)
             if detect.is_actionable(f, self.min_severity):
                 f["observed_at"] = _now_iso()
                 findings.append(f)
         findings.sort(key=lambda x: x["score"], reverse=True)
+        if self._baseline is not None and self.baseline_path:
+            baseline.save(self.baseline_path, self._baseline)
         if self.out_path:
             self._emit(findings)
         return findings

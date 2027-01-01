@@ -74,6 +74,12 @@ def main(argv=None):
                         help="(Linux) fold in recent sensitive file-opens from the "
                              "audit log, catching read-then-close access the FD "
                              "snapshot misses (needs auditd + a watch rule + root)")
+    common.add_argument("--baseline", metavar="FILE",
+                        help="egress baseline JSON: flag a third-party peer a "
+                             "process has never contacted before (novelty signal)")
+    common.add_argument("--learn", action="store_true",
+                        help="with --baseline: only LEARN peers (record, never "
+                             "flag) -- run this during a known-good window first")
 
     s = sub.add_parser("scan", parents=[common], help="one-shot sweep")
     s.add_argument("--json", action="store_true", help="emit findings as JSONL")
@@ -96,6 +102,7 @@ def main(argv=None):
     mon = Monitor(allowlist_nets=nets, known_readers=readers,
                   resolve_dns=args.resolve_dns, min_severity=args.min_severity,
                   inspect_binaries=args.inspect_binaries, use_audit=args.audit,
+                  baseline_path=args.baseline, baseline_learn=args.learn,
                   out_path=getattr(args, "out", None))
 
     if args.cmd == "scan":
