@@ -36,6 +36,17 @@ class TestSensitive(unittest.TestCase):
             ["/home/u/.config/google-chrome/Default/Login Data"])
         self.assertEqual(hits[0]["category"], "browser_creds")
 
+    def test_electron_app_own_store_not_flagged(self):
+        # Chromium-based apps keep their own Local State/Cookies -- must NOT match
+        # (regression: Discord/Slack self-tripped before vendor-anchoring).
+        self.assertEqual(classify.sensitive_hits(
+            ["/home/u/.config/discord/Local State",
+             "/home/u/.config/Slack/Cookies",
+             "/home/u/.config/Code/Cookies"]), [])
+        # a real browser's store is still a theft target
+        self.assertTrue(classify.sensitive_hits(
+            ["/home/u/.config/google-chrome/Default/Network/Cookies"]))
+
     def test_known_reader_filtered(self):
         hits = classify.sensitive_hits(["/home/u/.ssh/id_rsa"])
         # ssh reading its own keys -> not unexpected

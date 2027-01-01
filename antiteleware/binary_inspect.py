@@ -30,18 +30,32 @@ SUSPECT_TOKENS = (
     "/.aws/credentials", "/dev/tcp/", "/bin/sh -i", "meterpreter",
 )
 
-# interpreted-agent exfil/collection API calls (scanned in script source)
+# interpreted-agent exfil/transport API calls (scanned in script source)
 SCRIPT_EXFIL = (
     "requests.post", "requests.put", "urllib.request", "httpx.post",
     "http.client", "smtplib", "paramiko", "ftplib", "boto3",
     "b64encode(os.environ", "base64.b64encode", "socket.connect",
-    "subprocess.Popen", "os.popen", "pty.spawn", "pyperclip.paste",
-    "ImageGrab.grab", "mss(", "keyboard.on_press", "pynput",
+    "subprocess.Popen", "os.popen", "pty.spawn",
     # PowerShell / .NET agents (Windows)
     "Invoke-WebRequest", "Invoke-RestMethod", "Net.WebClient",
     "WebClient).UploadData", "UploadFile", "UploadString",
     "Net.Sockets.TCPClient", "System.Net.Http", "BitsTransfer",
-    "[Convert]::ToBase64String", "Get-Clipboard", "GetAsyncKeyState",
+    "[Convert]::ToBase64String",
+)
+
+# local-surveillance COLLECTION APIs (keystrokes, screen, clipboard): the agent
+# is harvesting the person, not just files. Kept distinct from exfil so a finding
+# says WHAT was collected. These + any egress => the teleware/stalkerware pattern.
+SCRIPT_CAPTURE = (
+    # keystrokes
+    "pynput", "keyboard.on_press", "keyboard.read_key", "pyxhook",
+    "GetAsyncKeyState", "SetWindowsHookEx", "WH_KEYBOARD_LL",
+    # screen
+    "ImageGrab.grab", "mss(", "pyautogui.screenshot", "gnome-screenshot",
+    "CopyFromScreen", "Graphics.CopyFromScreen", "scrot",
+    # clipboard / audio / webcam
+    "pyperclip.paste", "Get-Clipboard", "Clipboard.GetText", "win32clipboard",
+    "cv2.VideoCapture", "sounddevice.rec", "pyaudio",
 )
 
 # payload-encryption APIs in script source (NOT transport TLS). Means the agent
@@ -86,7 +100,8 @@ def looks_packed(data: bytes) -> bool:
 def scan_strings(strings, *, allowlist_nets=(), is_script=False) -> dict:
     """Classify extracted strings into IOC categories. Pure."""
     detail = {"third_party_hosts": [], "suspect_tokens": [],
-              "inference_hosts": [], "script_api": [], "crypto_api": []}
+              "inference_hosts": [], "script_api": [], "crypto_api": [],
+              "capture_api": []}
     seen_hosts = set()
     for s in strings:
         for host in URL_RE.findall(s):
@@ -113,6 +128,9 @@ def scan_strings(strings, *, allowlist_nets=(), is_script=False) -> dict:
             for api in SCRIPT_CRYPTO:
                 if api.lower() in low:
                     detail["crypto_api"].append(api)
+            for api in SCRIPT_CAPTURE:
+                if api.lower() in low:
+                    detail["capture_api"].append(api)
 
     for k in detail:
         detail[k] = sorted(set(detail[k]))
@@ -128,6 +146,8 @@ def scan_strings(strings, *, allowlist_nets=(), is_script=False) -> dict:
         signals.append("script_exfil_api")
     if detail["crypto_api"]:
         signals.append("encrypts_before_exfil")
+    if detail["capture_api"]:
+        signals.append("capture_api")
     return {"signals": signals, "detail": detail}
 
 

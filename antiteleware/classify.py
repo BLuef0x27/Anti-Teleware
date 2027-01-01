@@ -75,13 +75,15 @@ SENSITIVE_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"/\.config/gcloud/", "cloud_creds"),
     (r"/\.azure/", "cloud_creds"),
     (r"/\.kube/config", "cloud_creds"),
-    (r"/login data", "browser_creds"),
-    (r"/logins\.json", "browser_creds"),
-    (r"/key4\.db", "browser_creds"),
-    (r"/signons", "browser_creds"),
-    (r"/local state", "browser_creds"),
-    (r"/cookies\.sqlite", "browser_cookies"),
-    (r"/cookies$", "browser_cookies"),
+    # Browser-cred patterns are anchored to a real browser-vendor path segment.
+    # Electron/Chromium apps (Discord, Slack, VS Code) keep their OWN Local State /
+    # Cookies too; only a recognised BROWSER's store is a credential-theft target,
+    # and matching the vendor dir stops those apps self-tripping (confirmed live).
+    (r"/(?:google-chrome|chrome|chromium|edge|brave|brave-browser|bravesoftware|opera|vivaldi|yandex)/.*/login data", "browser_creds"),
+    (r"/(?:google-chrome|chrome|chromium|edge|brave|brave-browser|bravesoftware|opera|vivaldi|yandex)/.*/local state", "browser_creds"),
+    (r"/(?:mozilla|firefox|librewolf|waterfox|thunderbird)/.*/(?:logins\.json|key4\.db|key3\.db|signons\.sqlite)", "browser_creds"),
+    (r"/(?:google-chrome|chrome|chromium|edge|brave|brave-browser|bravesoftware|opera|vivaldi|yandex)/.*/(?:network/)?cookies$", "browser_cookies"),
+    (r"/(?:mozilla|firefox|librewolf|waterfox)/.*/cookies\.sqlite", "browser_cookies"),
     (r"/\.local/share/keyrings/", "keyring"),
     (r"/login\.keyring", "keyring"),
     (r"/\.gnupg/", "gpg"),
@@ -94,6 +96,10 @@ SENSITIVE_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"/etc/gshadow", "system_secrets"),
     (r"/wallet\.dat", "crypto_wallet"),
     (r"/\.electrum/", "crypto_wallet"),
+    # live input devices: a process reading these is capturing keystrokes/mouse
+    # (a keylogger) unless it is part of the input stack (see known readers).
+    (r"/dev/input/event\d+", "input_capture"),
+    (r"/dev/input/mice", "input_capture"),
     # --- Windows-specific targets (paths are normalised to '/' before match) ---
     (r"/microsoft/protect/", "dpapi"),              # DPAPI master keys
     (r"/microsoft/credentials/", "windows_creds"),  # Credential Manager
@@ -130,6 +136,11 @@ DEFAULT_KNOWN_READERS: dict[str, tuple[str, ...]] = {
     "cloud_creds": ("aws", "gcloud", "az", "kubectl", "terraform", "boto3"),
     "gpg": ("gpg", "gpg-agent", "gpgconf", "pass"),
     "password_store": ("pass", "gpg"),
+    # the legitimate input stack reads /dev/input/* ; anything else is a keylogger
+    "input_capture": ("xorg", "x", "xwayland", "gnome-shell", "mutter", "kwin_x11",
+                      "kwin_wayland", "sway", "weston", "wayfire", "hyprland",
+                      "systemd-logind", "logind", "libinput", "ibus-daemon",
+                      "fcitx", "fcitx5", "udevadm", "plymouthd"),
     "keyring": ("gnome-keyring-d", "gnome-keyring", "keyringd"),
     "system_secrets": ("passwd", "sshd", "login", "su", "sudo", "unix_chkpwd"),
     # browsers/mail clients reading their OWN profile is expected -- the #1 FP

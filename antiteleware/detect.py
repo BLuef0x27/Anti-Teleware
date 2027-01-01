@@ -23,6 +23,9 @@ WEIGHTS = {
     "beaconing": 3,              # regular-interval callbacks = telemetry cadence
     "ai_inference_dest": 1,      # egress to a model endpoint (context, not proof)
     "many_sensitive_categories": 1,
+    # --- local surveillance collection (harvesting the person, not just files) ---
+    "input_capture": 3,          # reads /dev/input/event* = keylogger (non-input-stack)
+    "capture_api": 3,            # keystroke/screen/clipboard/webcam API in script
     # --- tunnels / covert channels ---
     "tunnel_tool": 3,            # ngrok/chisel/socat/cloudflared/...
     "ssh_port_forward": 3,       # ssh -L/-R/-D/-w
@@ -83,6 +86,9 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
         fire("sensitive_access")
         if len({h["category"] for h in unexpected}) >= 2:
             fire("many_sensitive_categories")
+        # reading live input devices (and not being the input stack) = keylogger
+        if any(h["category"] == "input_capture" for h in unexpected):
+            fire("input_capture")
     # headless is only interesting when it's reaching *outside* -- LAN daemons
     # with no tty are ordinary and must not generate noise on their own.
     if obs.get("tty_nr", -1) == 0 and party == "third_party":
@@ -139,6 +145,12 @@ def score_observation(obs: dict, *, allowlist_nets=(), beaconing=False,
     if (_crypto.intersection(signals) and _leaving.intersection(signals)
             and "sensitive_access" in signals):
         signals.append("CORRELATION:encrypted_exfil")
+        score += CORRELATION_BONUS
+    # the person is being harvested (keystrokes/screen/clipboard/webcam) AND it's
+    # leaving the host: stalkerware/teleware. Does not require a sensitive FILE.
+    _capture = {"input_capture", "capture_api"}
+    if _capture.intersection(signals) and _leaving.intersection(signals):
+        signals.append("CORRELATION:captured_surveillance_exfil")
         score += CORRELATION_BONUS
 
     return {

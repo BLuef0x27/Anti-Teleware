@@ -45,6 +45,8 @@ def _print_finding(f, color):
             print(f"        binary hosts: {', '.join(bi['third_party_hosts'][:6])}")
         if bi.get("script_api"):
             print(f"        exfil APIs: {', '.join(bi['script_api'][:6])}")
+        if bi.get("capture_api"):
+            print(f"        capture APIs: {', '.join(bi['capture_api'][:6])}")
         if bi.get("crypto_api"):
             print(f"        crypto APIs: {', '.join(bi['crypto_api'][:6])}")
         if bi.get("crypto_libs"):
