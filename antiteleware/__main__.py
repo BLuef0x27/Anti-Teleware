@@ -70,6 +70,10 @@ def main(argv=None):
     common.add_argument("--inspect-binaries", action="store_true",
                         help="read every process's binary/script, not just "
                              "already-suspicious ones (slower)")
+    common.add_argument("--audit", action="store_true",
+                        help="(Linux) fold in recent sensitive file-opens from the "
+                             "audit log, catching read-then-close access the FD "
+                             "snapshot misses (needs auditd + a watch rule + root)")
 
     s = sub.add_parser("scan", parents=[common], help="one-shot sweep")
     s.add_argument("--json", action="store_true", help="emit findings as JSONL")
@@ -91,7 +95,7 @@ def main(argv=None):
     nets, readers = _load_allowlist(args.allowlist)
     mon = Monitor(allowlist_nets=nets, known_readers=readers,
                   resolve_dns=args.resolve_dns, min_severity=args.min_severity,
-                  inspect_binaries=args.inspect_binaries,
+                  inspect_binaries=args.inspect_binaries, use_audit=args.audit,
                   out_path=getattr(args, "out", None))
 
     if args.cmd == "scan":

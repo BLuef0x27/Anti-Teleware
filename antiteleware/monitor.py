@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import socket
 import statistics
+import sys
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
@@ -59,21 +60,38 @@ def _reverse_dns(ip: str, timeout: float = 0.5) -> str | None:
 class Monitor:
     def __init__(self, allowlist_nets=(), known_readers=None, resolve_dns=False,
                  out_path: str | None = None, min_severity="low",
-                 inspect_binaries=False):
+                 inspect_binaries=False, use_audit=False, audit_window=300.0):
         self.allowlist_nets = tuple(allowlist_nets)
         self.known_readers = known_readers
         self.resolve_dns = resolve_dns
         self.out_path = out_path
         self.min_severity = min_severity
         self.inspect_binaries = inspect_binaries
+        self.use_audit = use_audit
+        self.audit_window = audit_window
         self.beacons = BeaconTracker()
 
     def run_once(self) -> list[dict]:
         ts = time.time()
+        # auditd feed: recent sensitive opens by pid, to catch read-then-close
+        # access the FD snapshot missed. Empty (graceful) without root/auditd.
+        audit_map = {}
+        if self.use_audit and sys.platform.startswith("linux"):
+            from . import audit_linux
+            audit_map = audit_linux.recent_opens_by_pid(
+                self.audit_window, known_readers=self.known_readers)
         findings = []
         for obs in collect.snapshot():
             if self.resolve_dns and obs.get("rem_ip"):
                 obs["rem_host"] = _reverse_dns(obs["rem_ip"])
+            extra = audit_map.get(obs.get("pid"))
+            if extra:  # fold audited opens into the process's sensitive-file view
+                merged = list(obs.get("open_files", []))
+                for p in extra:
+                    if p not in merged:
+                        merged.append(p)
+                obs["open_files"] = merged
+                obs["audit_opened"] = extra
             beaconing = self.beacons.observe(obs, ts)
             # cheap first pass; inspect the binary only if it already looks
             # interesting (or inspection was forced) -- reading MBs per proc

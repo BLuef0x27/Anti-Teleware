@@ -1,0 +1,19 @@
+# Anti-Teleware — auditd watch rules for read-then-close sensitive access.
+# Install: copy to /etc/audit/rules.d/anti-teleware.rules && augenrules --load
+# (or load live with the auditctl lines below). Then run: antiteleware scan --audit
+#
+# These record READS of credential material so Anti-Teleware can attribute a
+# sensitive open to a PID even after the fd is closed. Scope tightly to keep the
+# audit volume sane — watch the cred dirs you care about, not all of /home.
+#
+# -p r = read, -k = filter key Anti-Teleware does not require but makes ausearch easy.
+
+-w /etc/shadow -p r -k anti_teleware_sensitive
+-w /root/.ssh/ -p r -k anti_teleware_sensitive
+## Per-user (repeat per real user, or template in your config-mgmt):
+# -w /home/<user>/.ssh/        -p r -k anti_teleware_sensitive
+# -w /home/<user>/.aws/credentials -p r -k anti_teleware_sensitive
+# -w /home/<user>/.config/google-chrome/ -p r -k anti_teleware_sensitive
+# -w /home/<user>/.mozilla/            -p r -k anti_teleware_sensitive
+## Live-load equivalents (non-persistent):
+# auditctl -w /etc/shadow -p r -k anti_teleware_sensitive
